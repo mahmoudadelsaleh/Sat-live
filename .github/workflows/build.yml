@@ -11,11 +11,190 @@ jobs:
 
       - name: فك ملف المشروع
         run: |
+          set -euo pipefail
           ZIP=$(ls *.zip | head -1)
           mkdir -p proj
           unzip -q -o "$ZIP" -d proj
-          SET=$(find proj -name settings.gradle.kts | head -1)
+          SET=$(find proj -name settings.gradle.kts -o -name settings.gradle | head -1)
+          test -n "$SET"
           echo "PROJ_DIR=$(dirname "$SET")" >> "$GITHUB_ENV"
+
+      - name: تعديل المشروع قبل البناء
+        run: |
+          set -euo pipefail
+          P="${{ env.PROJ_DIR }}"
+
+          # 1) دمج أي ملفات إضافية من مجلد overlay في المستودع إن وجد
+          if [ -d "overlay" ]; then
+            cp -R overlay/. "$P/"
+          fi
+
+          # 2) إضافة صلاحيات الشبكة والاهتزاز في AndroidManifest.xml إن لم تكن موجودة
+          MANIFEST=$(find "$P" -name "AndroidManifest.xml" | head -n 1 || true)
+          if [ -n "$MANIFEST" ]; then
+            python3 - <<'PY' "$MANIFEST"
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8", errors="ignore")
+perms = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+    "android.permission.VIBRATE",
+]
+missing = [f'<uses-permission android:name="{x}" />' for x in perms if x not in txt]
+if missing and "</manifest>" in txt:
+    txt = txt.replace("</manifest>", "\n  " + "\n  ".join(missing) + "\n</manifest>", 1)
+    p.write_text(txt, encoding="utf-8")
+PY
+          fi
+
+          # 3) حقن وحدات Kotlin الإضافية (SSDP + Remote + Upload Guard) داخل أول مصدر موجود
+          SRC_ROOT=$(find "$P" -path "*/src/main/kotlin" -o -path "*/src/main/java" | head -n 1 || true)
+          if [ -n "$SRC_ROOT" ]; then
+            mkdir -p "$SRC_ROOT/com/satlive/net" "$SRC_ROOT/com/satlive/remote" "$SRC_ROOT/com/satlive/upload"
+
+            cat <<'EOF' > "$SRC_ROOT/com/satlive/net/SsdpDiscovery.kt"
+package com.satlive.net
+
+import android.content.Context
+import android.net.wifi.WifiManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.DatagramPacket
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.MulticastSocket
+import java.net.Socket
+
+object SsdpDiscovery {
+    private const val SSDP_ADDR = "239.255.255.250"
+    private const val SSDP_PORT = 1900
+
+    suspend fun isPortOpen(ip: String, port: Int, timeoutMs: Int = 600): Boolean =
+        withContext(Dispatchers.IO) {
+            try {
+                Socket().use { it.connect(InetSocketAddress(ip, port), timeoutMs); true }
+            } catch (_: Exception) { false }
+        }
+
+    suspend fun discover(context: Context, lastKnownIp: String = "192.168.1.88"): List<String> =
+        withContext(Dispatchers.IO) {
+            val found = linkedSetOf<String>()
+            if (isPortOpen(lastKnownIp, 9891) || isPortOpen(lastKnownIp, 9999)) found.add(lastKnownIp)
+
+            val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+            val lock = wifi?.createMulticastLock("satlive_ssdp")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+
+            val query = (
+                "M-SEARCH * HTTP/1.1\r\nHOST: $SSDP_ADDR:$SSDP_PORT\r\n" +
+                "MAN: \"ssdp:discover\"\r\nMX: 2\r\nST: ssdp:all\r\n\r\n"
+            ).toByteArray()
+
+            try {
+                MulticastSocket().use { socket ->
+                    socket.soTimeout = 1800
+                    socket.send(DatagramPacket(query, query.size, InetAddress.getByName(SSDP_ADDR), SSDP_PORT))
+                    val buf = ByteArray(2048)
+                    val end = System.currentTimeMillis() + 1800
+                    while (System.currentTimeMillis() < end) {
+                        try {
+                            val p = DatagramPacket(buf, buf.size)
+                            socket.receive(p)
+                            p.address?.hostAddress?.let { found.add(it) }
+                        } catch (_: Exception) { break }
+                    }
+                }
+            } finally {
+                if (lock?.isHeld == true) lock.release()
+            }
+            found.toList()
+        }
+}
+EOF
+
+            cat <<'EOF' > "$SRC_ROOT/com/satlive/remote/RemoteController.kt"
+package com.satlive.remote
+
+import android.content.Context
+import android.media.AudioManager
+import android.os.Build
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
+
+class RemoteController(private val context: Context) {
+    enum class KeyCmd(val code: String) {
+        VOL_UP("VOL_UP"), VOL_DOWN("VOL_DOWN"),
+        CH_UP("CH_UP"), CH_DOWN("CH_DOWN"),
+        OK("OK"), BACK("BACK")
+    }
+
+    fun feedback(haptic: Boolean = true, sound: Boolean = true) {
+        if (sound) {
+            (context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager)
+                ?.playSoundEffect(AudioManager.FX_KEY_CLICK, 0.35f)
+        }
+        if (!haptic) return
+        val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator
+        } else {
+            @Suppress("DEPRECATION")
+            context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            vib?.vibrate(VibrationEffect.createOneShot(20, VibrationEffect.DEFAULT_AMPLITUDE))
+        } else {
+            @Suppress("DEPRECATION")
+            vib?.vibrate(20)
+        }
+    }
+
+    suspend fun sendCommand(ip: String, cmd: KeyCmd, tpl: String = "http://%s/remote?cmd=%s"): Result<Int> =
+        withContext(Dispatchers.IO) {
+            try {
+                val conn = (URL(String.format(tpl, ip, cmd.code)).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 1500
+                    readTimeout = 1500
+                }
+                val code = conn.responseCode
+                conn.disconnect()
+                Result.success(code)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
+}
+EOF
+
+            cat <<'EOF' > "$SRC_ROOT/com/satlive/upload/ChannelUploadGuard.kt"
+package com.satlive.upload
+
+import java.io.File
+
+object ChannelUploadGuard {
+    private val allowed = setOf("bin", "sdx", "udf", "abs", "m3u", "m3u8")
+    data class Result(val ok: Boolean, val reason: String)
+
+    fun validate(file: File, maxBytes: Long = 16L * 1024 * 1024): Result {
+        if (!file.exists() || !file.isFile) return Result(false, "الملف غير موجود")
+        val ext = file.extension.lowercase()
+        if (ext !in allowed) return Result(false, "امتداد غير مدعوم: .$ext")
+        if (file.length() <= 0L || file.length() > maxBytes) return Result(false, "حجم غير مسموح")
+        return Result(true, "جاهز للتأكيد")
+    }
+}
+EOF
+          fi
 
       - uses: actions/setup-java@v4
         with:
