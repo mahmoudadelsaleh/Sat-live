@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: فك المشروع ودمج الباتش بأمان
+      - name: فك المشروع ودمج الباتشات
         run: |
           set -euo pipefail
           ZIP=$(ls *.zip 2>/dev/null | head -n 1 || true)
@@ -26,18 +26,29 @@ jobs:
           PROJ_DIR=$(dirname "$SET")
           echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
 
-          # دمج الملفات الجديدة فقط من patch/ (تخطي AndroidManifest.xml لتفادي كسر التطبيق)
+          # تجميع ونسخ ملفات الباتش فقط فوق المشروع المفكوك
           if [ -d "patch" ]; then
-            find patch -type f ! -name "AndroidManifest.xml" | while read -r f; do
+            COUNT=0
+            while IFS= read -r -d '' f; do
+              case "$(basename "$f")" in
+                AndroidManifest.xml)
+                  echo "Skipped full manifest: $f"
+                  continue
+                  ;;
+              esac
               rel="${f#patch/}"
               target="$PROJ_DIR/$rel"
               mkdir -p "$(dirname "$target")"
               cp -f "$f" "$target"
               echo "Patched: $rel"
-            done
+              COUNT=$((COUNT + 1))
+            done < <(find patch -type f -print0 | sort -z)
+            echo "Total patched files: $COUNT"
+          else
+            echo "No patch/ directory found; building base project as-is."
           fi
 
-          # حقن الصلاحيات الناقصة فقط داخل AndroidManifest.xml الأصلي
+          # إضافة الصلاحيات الناقصة فقط داخل AndroidManifest.xml الأصلي
           MANIFEST=$(find "$PROJ_DIR" -path "*/src/main/AndroidManifest.xml" | head -n 1 || true)
           if [ -n "$MANIFEST" ]; then
             python3 - <<'PY' "$MANIFEST"
