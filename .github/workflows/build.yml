@@ -11,16 +11,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: فك ملف المشروع
+      - name: فك المشروع ودمج ملفات patch
         run: |
           set -euo pipefail
           ZIP=$(ls *.zip 2>/dev/null | head -n 1 || true)
           test -n "$ZIP"
+
+          rm -rf proj
           mkdir -p proj
           unzip -q -o "$ZIP" -d proj
+
           SET=$(find proj \( -name settings.gradle.kts -o -name settings.gradle \) | head -n 1 || true)
           test -n "$SET"
-          echo "PROJ_DIR=$(dirname "$SET")" >> "$GITHUB_ENV"
+          PROJ_DIR=$(dirname "$SET")
+          echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
+
+          if [ -d "patch" ]; then
+            find patch -type f | while read -r f; do
+              rel="${f#patch/}"
+              if [[ "$rel" == */* ]]; then
+                target="$PROJ_DIR/$rel"
+              else
+                fname=$(basename "$rel")
+                target=$(find "$PROJ_DIR" -name "$fname" | head -n 1 || true)
+                [ -z "$target" ] && target="$PROJ_DIR/app/src/main/java/com/satlive/$fname"
+              fi
+              mkdir -p "$(dirname "$target")"
+              cp -f "$f" "$target"
+              echo "Merged: $rel -> $target"
+            done
+          fi
 
       - uses: actions/setup-java@v4
         with:
