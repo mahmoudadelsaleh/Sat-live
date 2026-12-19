@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: فك المشروع ودمج ملفات patch
+      - name: فك المشروع ودمج الباتش بأمان
         run: |
           set -euo pipefail
           ZIP=$(ls *.zip 2>/dev/null | head -n 1 || true)
@@ -26,20 +26,36 @@ jobs:
           PROJ_DIR=$(dirname "$SET")
           echo "PROJ_DIR=$PROJ_DIR" >> "$GITHUB_ENV"
 
+          # دمج الملفات الجديدة فقط من patch/ (تخطي AndroidManifest.xml لتفادي كسر التطبيق)
           if [ -d "patch" ]; then
-            find patch -type f | while read -r f; do
+            find patch -type f ! -name "AndroidManifest.xml" | while read -r f; do
               rel="${f#patch/}"
-              if [[ "$rel" == */* ]]; then
-                target="$PROJ_DIR/$rel"
-              else
-                fname=$(basename "$rel")
-                target=$(find "$PROJ_DIR" -name "$fname" | head -n 1 || true)
-                [ -z "$target" ] && target="$PROJ_DIR/app/src/main/java/com/satlive/$fname"
-              fi
+              target="$PROJ_DIR/$rel"
               mkdir -p "$(dirname "$target")"
               cp -f "$f" "$target"
-              echo "Merged: $rel -> $target"
+              echo "Patched: $rel"
             done
+          fi
+
+          # حقن الصلاحيات الناقصة فقط داخل AndroidManifest.xml الأصلي
+          MANIFEST=$(find "$PROJ_DIR" -path "*/src/main/AndroidManifest.xml" | head -n 1 || true)
+          if [ -n "$MANIFEST" ]; then
+            python3 - <<'PY' "$MANIFEST"
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+txt = p.read_text(encoding="utf-8", errors="ignore")
+perms = [
+    "android.permission.INTERNET",
+    "android.permission.ACCESS_NETWORK_STATE",
+    "android.permission.ACCESS_WIFI_STATE",
+    "android.permission.CHANGE_WIFI_MULTICAST_STATE",
+    "android.permission.VIBRATE",
+]
+missing = [f'    <uses-permission android:name="{x}" />' for x in perms if x not in txt]
+if missing and "</manifest>" in txt:
+    txt = txt.replace("</manifest>", "\n" + "\n".join(missing) + "\n</manifest>", 1)
+    p.write_text(txt, encoding="utf-8")
+PY
           fi
 
       - uses: actions/setup-java@v4
