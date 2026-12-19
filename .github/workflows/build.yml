@@ -11,9 +11,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Extract and patch
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-disabled: false
+
+      - name: Extract base & apply patch
         run: |
-          set -e
+          set -euo pipefail
           ZIP=$(ls *.zip | head -n 1)
           rm -rf proj && mkdir -p proj
           unzip -q -o "$ZIP" -d proj
@@ -23,15 +33,6 @@ jobs:
           if [ -d "patch" ]; then
             cp -rf patch/. "$PROJ_DIR/"
           fi
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: "17"
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.9"
 
       - name: Build APK
         working-directory: ${{ env.PROJ_DIR }}
