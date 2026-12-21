@@ -1,18 +1,29 @@
 name: Build APK
+
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
       - name: فك ملف المشروع
         run: |
           ZIP=$(ls *.zip | head -1)
-          mkdir -p proj
+          echo "ملف المشروع: $ZIP"
+          rm -rf proj && mkdir -p proj
           unzip -q -o "$ZIP" -d proj
           SET=$(find proj -name settings.gradle.kts | head -1)
           echo "PROJ_DIR=$(dirname "$SET")" >> "$GITHUB_ENV"
@@ -28,9 +39,18 @@ jobs:
 
       - name: بناء التطبيق
         working-directory: ${{ env.PROJ_DIR }}
-        run: gradle assembleDebug --no-daemon
+        run: gradle assembleDebug --no-daemon --stacktrace
 
-      - uses: actions/upload-artifact@v4
+      - name: رفع ملف APK
+        uses: actions/upload-artifact@v4
         with:
-          name: SatLive-APK
+          name: SatLiveMas-APK-${{ github.run_number }}
           path: ${{ env.PROJ_DIR }}/app/build/outputs/apk/debug/*.apk
+
+      - name: رفع تقارير الأخطاء عند الفشل
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports
+          path: ${{ env.PROJ_DIR }}/app/build/reports
+          if-no-files-found: ignore
