@@ -826,6 +826,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(c: Configuration) {
         super.onConfigurationChanged(c)
+        if (pipMode) return
         if (currentPage == 1 && store.orientMode == 0) {
             if (c.orientation == Configuration.ORIENTATION_LANDSCAPE) enterVideoFullscreen(false)
             else if (fullscreen) exitVideoFullscreen()
@@ -1323,7 +1324,8 @@ class MainActivity : AppCompatActivity() {
         if (on) {
             if (lockOverlay == null) {
                 val ov = FrameLayout(this).apply {
-                    setBackgroundColor(Color.parseColor("#4D000000"))
+                    // خفيف جداً عشان ما يغطّيش الصورة، والمؤشر نفسه صغير فوق
+                    setBackgroundColor(Color.parseColor("#1A000000"))
                     isClickable = true
                 }
                 // ٦) ثلاث ضغطات متتابعة على الشاشة المقفلة تفتح القفل من جديد
@@ -1343,13 +1345,15 @@ class MainActivity : AppCompatActivity() {
                     false
                 }
                 val b = TextView(this).apply {
-                    text = "🔓 فتح اللمس (٣ ضغطات)"
-                    textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-                    background = UiKit.grad(this@MainActivity, Color.parseColor("#CC333333"), Color.parseColor("#CC111111"), Color.parseColor("#66FFFFFF"), false, 24)
-                    setPadding(dp(18), dp(10), dp(18), dp(10))
+                    text = "🔒 مقفول • ٣ ضغطات للفتح"
+                    textSize = 11f; setTextColor(Color.parseColor("#FFE0B2")); gravity = Gravity.CENTER
+                    background = UiKit.grad(this@MainActivity, Color.parseColor("#B3222222"), Color.parseColor("#B3111111"), Color.parseColor("#66FFB74D"), false, 30)
+                    setPadding(dp(10), dp(4), dp(10), dp(4))
                     setOnClickListener { setTouchLock(false) }
                 }
-                ov.addView(b, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+                ov.addView(b, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                    topMargin = dp(6)
+                })
                 videoBox.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
                 lockOverlay = ov
             }
@@ -1427,7 +1431,7 @@ class MainActivity : AppCompatActivity() {
 
     /** ملء الشاشة لعرض القناة: نخفي كل ما حول الفيديو ونكبّره دون نقل نافذته (نقلها كان يسبب شاشة سوداء). */
     private fun enterVideoFullscreen(forceLandscape: Boolean) {
-        if (fullscreen) return
+        if (fullscreen || pipMode) return
         fullscreen = true
         header.visibility = View.GONE
         tabs.visibility = View.GONE
@@ -2066,6 +2070,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showChannelOverlay() {
+        if (pipMode) return
         val ov = overlayList ?: ChannelOverlay(
             this,
             { ch -> numberOf(ch) },
@@ -2180,6 +2185,7 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipMode = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
+            // في صورة داخل صورة: الفيديو بس. مفيش قائمة ولا أزرار ولا أي عنصر فوق الصورة
             header.visibility = View.GONE
             tabs.visibility = View.GONE
             panel.visibility = View.GONE
@@ -2188,11 +2194,30 @@ class MainActivity : AppCompatActivity() {
             list.visibility = View.GONE
             topBar.visibility = View.GONE
             btnAspect.visibility = View.GONE
+            nowPlaying.visibility = View.GONE
+            btnPlay.visibility = View.GONE
+            btnPrevOv.visibility = View.GONE
+            btnNextOv.visibility = View.GONE
+            hintView?.visibility = View.GONE
+            lockOverlay?.visibility = View.GONE
+            radioStage.visibility = View.GONE
             hideChannelOverlay()
+            overlayList?.visibility = View.GONE
             (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = MATCH; videoBox.layoutParams = it }
         } else {
             topBar.visibility = View.VISIBLE
             btnAspect.visibility = View.VISIBLE
+            nowPlaying.visibility = View.VISIBLE
+            btnPlay.visibility = View.VISIBLE
+            lockOverlay?.visibility = View.VISIBLE
+            if (fullscreen) {
+                btnPrevOv.visibility = View.VISIBLE
+                btnNextOv.visibility = View.VISIBLE
+            } else {
+                btnPrevOv.visibility = View.GONE
+                btnNextOv.visibility = View.GONE
+            }
+            updateRadioStage()
             if (!fullscreen) {
                 header.visibility = View.VISIBLE
                 tabs.visibility = View.VISIBLE

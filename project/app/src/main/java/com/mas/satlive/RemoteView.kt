@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.NetworkCapabilities
 import android.os.Handler
 import android.os.Looper
 import android.text.SpannableString
@@ -26,6 +27,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.util.concurrent.Executors
 
 data class RemoteTheme(val name: String, val bodyTop: Int, val bodyBottom: Int, val stroke: Int, val key: Int, val accent: Int)
@@ -85,6 +88,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private lateinit var tvVol: TextView
     private lateinit var volBar: ProgressBar
     private lateinit var tvStatus: TextView
+    private lateinit var tvInfoPort: TextView
+    private lateinit var tvInfoNet: TextView
+    private lateinit var tvInfoState: TextView
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -163,8 +169,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, 1.75f))
-        root.addView(buildInfo(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
+        root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, 1.12f))
+        root.addView(buildInfo(), LinearLayout.LayoutParams(0, MATCH, 0.98f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         applyCurrent(lastCur)
         setVol(store.volEst)
@@ -172,7 +178,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     private fun key(
         label: String, name: String, base: Int = theme.key, textColor: Int = Color.WHITE,
-        size: Float = 11f, radius: Int = 40, repeat: Boolean = false
+        size: Float = 9.5f, radius: Int = 24, repeat: Boolean = false
     ): TextView = TextView(act).apply {
         text = label; textSize = size; setTextColor(textColor); gravity = Gravity.CENTER
         typeface = Typeface.DEFAULT_BOLD
@@ -210,8 +216,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     }
 
     private fun rockerHalf(t: String, name: String): TextView = TextView(act).apply {
-        text = t; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-        background = flatPress(40)
+        text = t; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        background = flatPress(24)
         attach(this, name, true)
     }
 
@@ -220,13 +226,13 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         val body = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            background = grad(t.bodyTop, t.bodyBottom, t.stroke, false, 26)
-            setPadding(dp(4), dp(6), dp(4), dp(6))
+            background = grad(t.bodyTop, t.bodyBottom, t.stroke, false, 20)
+            setPadding(dp(3), dp(4), dp(3), dp(4))
         }
         fun rowOf(weight: Float, vararg cells: Pair<View, Float>) {
             val r = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
             for ((v, w) in cells) {
-                r.addView(v, LinearLayout.LayoutParams(0, MATCH, w).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+                r.addView(v, LinearLayout.LayoutParams(0, MATCH, w).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
             }
             body.addView(r, LinearLayout.LayoutParams(MATCH, 0, weight))
         }
@@ -257,9 +263,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         val grid = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         fun grow(weight: Float, a: View, b: View, c: View) {
             val r = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
-            r.addView(a, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-            r.addView(b, LinearLayout.LayoutParams(0, MATCH, 1.5f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
-            r.addView(c, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+            r.addView(a, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+            r.addView(b, LinearLayout.LayoutParams(0, MATCH, 1.5f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
+            r.addView(c, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(1), dp(1), dp(1), dp(1)) })
             grid.addView(r, LinearLayout.LayoutParams(MATCH, 0, weight))
         }
         grow(1f, circle(key("EPG", "epg", size = 7f, radius = 200)),
@@ -286,9 +292,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         // الأرقام
         val d = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
         for (r in listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9))) {
-            eq(0.85f, *r.map { key("$it", d[it], size = 14f) }.toTypedArray())
+            eq(0.8f, *r.map { key("$it", d[it], size = 12f) }.toTypedArray())
         }
-        eq(0.85f, key("L/M", "mixer", size = 8f), key("0", "zero", size = 14f), key("TV/RADIO", "tv_radio", size = 6f))
+        eq(0.8f, key("L/M", "mixer", size = 7f), key("0", "zero", size = 12f), key("TV/RADIO", "tv_radio", size = 5.5f))
 
         return body
     }
@@ -318,14 +324,19 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             if (currentName.isNotEmpty()) host.requestLogo(currentName)
             true
         }
-        col.addView(logoBox, LinearLayout.LayoutParams(dp(76), dp(76)))
-        col.addView(txt(8f, Color.GRAY).apply { text = "اضغط مطولاً على الشعار لتغييره" }, lp(2))
+        col.addView(logoBox, LinearLayout.LayoutParams(dp(58), dp(58)))
+        col.addView(txt(7.5f, Color.GRAY).apply { text = "اضغط مطولاً على الشعار لتغييره" }, lp(2))
 
-        tvName = txt(15f, Color.WHITE, true).apply { maxLines = 3 }
-        col.addView(tvName, lp(8))
-        tvNum = txt(12f, hex("#CFD0DA")); col.addView(tvNum, lp(6))
-        tvFreq = txt(12f, hex("#CFD0DA")); col.addView(tvFreq, lp(4))
-        tvSat = txt(12f, hex("#CFD0DA")); col.addView(tvSat, lp(4))
+        tvName = txt(13f, Color.WHITE, true).apply { maxLines = 2 }
+        col.addView(tvName, lp(6))
+        tvNum = txt(11f, hex("#CFD0DA")); col.addView(tvNum, lp(4))
+        tvFreq = txt(11f, hex("#CFD0DA")); col.addView(tvFreq, lp(3))
+        tvSat = txt(11f, hex("#CFD0DA")); col.addView(tvSat, lp(3))
+
+        // بطاقة معلومات سريعة: المنفذ، حالة الشبكة، وحالة التشغيل/التسجيل
+        tvInfoPort = txt(10f, hex("#90CAF9")); col.addView(tvInfoPort, lp(10))
+        tvInfoNet = txt(10f, hex("#B0BEC5")); col.addView(tvInfoNet, lp(3))
+        tvInfoState = txt(11f, ORANGE, true); col.addView(tvInfoState, lp(3))
 
         tvVol = txt(11f, hex("#CFD0DA")); col.addView(tvVol, lp(12))
         volBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
@@ -401,6 +412,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     private fun applyCurrent(cur: CurChannel?) {
         host.onCurrent(cur)
+        refreshInfo()
         if (cur == null) {
             currentName = ""
             tvName.text = "غير متصل"
@@ -436,6 +448,53 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
                 }
             }
         }
+    }
+
+    /** المنفذ النشط وحالة الشبكة وحالة التشغيل/التسجيل في الريموت. */
+    private fun refreshInfo() {
+        try {
+            val prof = Profiles.active(act)
+            val port = if (prof != null && prof.port > 0) prof.port else store.webPort
+            tvInfoPort.text = "المنفذ: $port • بث ${store.streamPort}"
+            tvInfoNet.text = netText()
+            tvInfoState.text = stateText()
+        } catch (e: Exception) { }
+    }
+
+    private fun netText(): String = try {
+        val cm = act.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        val ip = localIp()
+        (if (wifi) "📶 واي فاي" else "📡 شبكة أخرى") + (if (ip != null) " • $ip" else "")
+    } catch (e: Exception) {
+        "الشبكة: غير معروفة"
+    }
+
+    private fun localIp(): String? = try {
+        val en = NetworkInterface.getNetworkInterfaces()
+        var found: String? = null
+        while (en != null && en.hasMoreElements()) {
+            val ni = en.nextElement()
+            val n = ni.name.lowercase()
+            if (!ni.isUp || ni.isLoopback || n.startsWith("rmnet") || n.startsWith("tun") || n.startsWith("dummy")) continue
+            for (ia in ni.interfaceAddresses) {
+                val a = ia.address
+                if (a is Inet4Address && a.isSiteLocalAddress) {
+                    found = a.hostAddress
+                    break
+                }
+            }
+            if (found != null) break
+        }
+        found
+    } catch (e: Exception) {
+        null
+    }
+
+    private fun stateText(): String {
+        val p = if (host.streaming()) "▶ يعمل" else "⏹ متوقف"
+        return if (ScreenCaptureService.recording) "$p • ⏺ يسجّل" else p
     }
 
     // ───── الصوت (تقديري) ─────
