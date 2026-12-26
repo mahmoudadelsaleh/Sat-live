@@ -80,6 +80,9 @@ private val CardShape = RoundedCornerShape(20.dp)
 private val FieldShape = RoundedCornerShape(14.dp)
 private val dateFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US)
 
+/** يعزل الأرقام والتواريخ اللاتينية داخل نص عربي حتى لا ينقلب ترتيبها. */
+private fun ltr(s: String): String = "\u2066" + s + "\u2069"
+
 private val monoStyle = TextStyle(
     fontFamily = FontFamily.Monospace,
     fontSize = 13.sp,
@@ -477,13 +480,13 @@ private fun GeneratorScreen() {
                     }
                     Text(
                         text = r.planName + " · " + (if (r.days == 0) "دائم" else r.days.toString() + " يوماً") +
-                            " · ينتهي " + r.expiry,
+                            " · ينتهي " + ltr(r.expiry),
                         color = Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 10.dp)
                     )
                     Text(
-                        text = "الجهاز: " + r.device,
+                        text = "الجهاز: " + ltr(r.device),
                         color = Muted,
                         fontSize = 12.sp,
                         modifier = Modifier.padding(top = 2.dp)
