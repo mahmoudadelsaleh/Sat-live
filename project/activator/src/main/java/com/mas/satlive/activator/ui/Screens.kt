@@ -91,7 +91,7 @@ private val monoStyle = TextStyle(
     textDirection = TextDirection.Ltr
 )
 
-private data class ResultUi(
+internal data class ResultUi(
     val grouped: String,
     val verified: Boolean,
     val planName: String,
@@ -375,7 +375,7 @@ private fun GeneratorScreen() {
                                 viewing = p.viewing
                                 error = null
                             },
-                            label = { Text(p.name, fontSize = 13.sp) },
+                            label = { Text(p.short, fontSize = 13.sp) },
                             shape = RoundedCornerShape(12.dp)
                         )
                     }
@@ -450,73 +450,18 @@ private fun GeneratorScreen() {
         val r = result
         if (r != null) {
             item {
-                CardBox {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            "كود التفعيل",
-                            color = Amber,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.weight(1f)
+                ResultCard(
+                    r = r,
+                    onCopy = { copyText(ctx, "كود التفعيل", r.grouped) },
+                    onShare = {
+                        shareText(
+                            ctx,
+                            "كود التفعيل لجهازك:\n" + r.grouped +
+                                "\nالخطة: " + r.planName +
+                                "\nينتهي: " + r.expiry
                         )
-                        VerifyBadge(r.verified)
                     }
-                    Surface(
-                        color = CodeBg,
-                        shape = FieldShape,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp)
-                            .border(1.dp, Line, FieldShape)
-                    ) {
-                        SelectionContainer {
-                            Text(
-                                text = r.grouped,
-                                style = monoStyle,
-                                color = Amber,
-                                modifier = Modifier.padding(14.dp)
-                            )
-                        }
-                    }
-                    Text(
-                        text = r.planName + " · " + (if (r.days == 0) "دائم" else r.days.toString() + " يوماً") +
-                            " · ينتهي " + ltr(r.expiry),
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 10.dp)
-                    )
-                    Text(
-                        text = "الجهاز: " + ltr(r.device),
-                        color = Muted,
-                        fontSize = 12.sp,
-                        modifier = Modifier.padding(top = 2.dp)
-                    )
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 14.dp)
-                    ) {
-                        Button(
-                            onClick = { copyText(ctx, "كود التفعيل", r.grouped) },
-                            shape = FieldShape,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Text("نسخ الكود", fontSize = 14.sp)
-                        }
-                        OutlinedTextButton(
-                            label = "مشاركة",
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            shareText(
-                                ctx,
-                                "كود التفعيل لجهازك:\n" + r.grouped +
-                                    "\nالخطة: " + r.planName +
-                                    "\nينتهي: " + r.expiry
-                            )
-                        }
-                    }
-                }
+                )
             }
         }
 
@@ -639,6 +584,63 @@ private fun GeneratorScreen() {
                 TextButton(onClick = { askClear = false }) { Text("إلغاء") }
             }
         )
+    }
+}
+
+@Composable
+internal fun ResultCard(r: ResultUi, onCopy: () -> Unit, onShare: () -> Unit) {
+    CardBox {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "كود التفعيل",
+                color = Amber,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.weight(1f)
+            )
+            VerifyBadge(r.verified)
+        }
+        Surface(
+            color = CodeBg,
+            shape = FieldShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .border(1.dp, Line, FieldShape)
+        ) {
+            SelectionContainer {
+                Text(
+                    text = r.grouped,
+                    style = monoStyle,
+                    color = Amber,
+                    modifier = Modifier.padding(14.dp)
+                )
+            }
+        }
+        Text(
+            text = r.planName + " · " + (if (r.days == 0) "دائم" else r.days.toString() + " يوماً") +
+                " · ينتهي " + ltr(r.expiry),
+            color = Muted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 10.dp)
+        )
+        Text(
+            text = "الجهاز: " + ltr(r.device),
+            color = Muted,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 2.dp)
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 14.dp)
+        ) {
+            Button(onClick = onCopy, shape = FieldShape, modifier = Modifier.weight(1f)) {
+                Text("نسخ الكود", fontSize = 14.sp)
+            }
+            OutlinedTextButton(label = "مشاركة", modifier = Modifier.weight(1f), onClick = onShare)
+        }
     }
 }
 
