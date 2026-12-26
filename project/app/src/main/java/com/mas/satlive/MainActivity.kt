@@ -471,6 +471,19 @@ class MainActivity : AppCompatActivity() {
                 ReceiverApi.reset()
             }
         }
+        // 1.4.4: تنظيف محطات الراديو القديمة اللي اتخزنت بأسماء قنوات التلفزيون (خلل 1.4.3)
+        run {
+            val tv = store.channels.filter { !it.isRadio }
+            val rd = store.channels.filter { it.isRadio }
+            if (rd.isNotEmpty() && tv.isNotEmpty()) {
+                val tvn = tv.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() }.toSet()
+                val hits = rd.count { tvn.contains(it.name.lowercase().replace(Regex("\\s+"), " ").trim()) }
+                if (hits * 4 >= rd.size * 3) {
+                    store.channels = tv
+                    store.radioCount = 0
+                }
+            }
+        }
         rates = store.rates()
         favs = store.favs()
         libVLC = LibVLC(this, ArrayList<String>())
