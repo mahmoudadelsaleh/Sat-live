@@ -499,14 +499,15 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         status("⟳ $name", ORANGE)
         val t0 = System.currentTimeMillis()
         keyExec.execute {
-            val r = api.key(name)
+            // البروفايل النشط يحدد كيف يُرسل الأمر: Availink أو Enigma2 أو GX6605 أو مخصص
+            val res = RemoteSend.send(act, store, name)
             val ms = System.currentTimeMillis() - t0
             post {
-                if (r.code in 200..399) {
+                if (res.ok) {
                     status("✓ $name (${ms}ms)", GREEN)
                     onKeyOk(name)
                 } else {
-                    status("✗ $name (${r.code}) ${r.body.take(40)} | login=${api.lastLogin?.code}", RED)
+                    status("✗ $name ${res.detail.take(60)}", RED)
                 }
             }
         }

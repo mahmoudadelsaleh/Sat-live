@@ -47,6 +47,12 @@
         <activity android:name=".TvRemoteActivity" android:exported="false" />
         <activity android:name=".GmRemoteActivity" android:exported="false" android:screenOrientation="portrait" />
         <activity android:name=".ActivationActivity" android:exported="false" />
+        <activity android:name=".ProfileActivity" android:exported="false" />
+        <activity android:name=".RemoteMapActivity" android:exported="false" />
+        <activity
+            android:name=".PreviewActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity
             android:name=".GamepadActivity"
             android:exported="false"

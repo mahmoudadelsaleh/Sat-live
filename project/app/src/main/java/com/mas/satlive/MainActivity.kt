@@ -74,11 +74,14 @@ fun brandSpannable(): CharSequence {
 
 data class Channel(
     val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1,
-    val isRadio: Boolean = false, val num: Int = -1
+    val isRadio: Boolean = false, val num: Int = -1,
+    /** معرّف الخدمة على Enigma2 (الحقل الرابع في مرجع الخدمة). اختياري ويُحفظ كحقل ثامن. */
+    val sid: String = ""
 )
 data class Rate(val kbps: Int, val gapMs: Int)
 
 class Store(ctx: Context) {
+    private val app: Context = ctx.applicationContext
     private val p = ctx.getSharedPreferences("satlive", Context.MODE_PRIVATE)
     private fun s(k: String, d: String): String = p.getString(k, d) ?: d
     private fun ps(k: String, v: String) { p.edit().putString(k, v).apply() }
@@ -229,7 +232,8 @@ class Store(ctx: Context) {
                         a.getOrNull(3)?.toIntOrNull() ?: -1,
                         a.getOrNull(4)?.toIntOrNull() ?: -1,
                         a.getOrNull(5) == "1",
-                        a.getOrNull(6)?.toIntOrNull() ?: -1
+                        a.getOrNull(6)?.toIntOrNull() ?: -1,
+                        a.getOrNull(7) ?: ""
                     )
                 }
             }
@@ -237,7 +241,7 @@ class Store(ctx: Context) {
         }
         set(v) {
             ps("channels", v.joinToString("\n") {
-                "${it.idx}|${it.name.replace('\n', ' ').replace('|', '/')}|${it.id}|${it.handle}|${it.tp}|${if (it.isRadio) 1 else 0}|${it.num}"
+                "${it.idx}|${it.name.replace('\n', ' ').replace('|', '/')}|${it.id}|${it.handle}|${it.tp}|${if (it.isRadio) 1 else 0}|${it.num}|${it.sid.replace('|', '/')}"
             })
         }
 
@@ -260,8 +264,15 @@ class Store(ctx: Context) {
     fun url(idx: Int): String =
         if (idx == 0) "http://$host:$streamPort/live/" else "http://$host:$streamPort/live/$idx"
 
-    /** رابط البث: نستخدم رقم القناة الحقيقي (id) إن وُجد، وإلا ترتيبها في القائمة. */
-    fun url(ch: Channel): String = url(if (ch.id >= 0) ch.id else ch.idx)
+    /**
+     * رابط البث: لو فيه بروفايل رسيفر نشط نستخدم قالبه (Availink أو Enigma2 أو غيره)،
+     * وإلا نرجع للسلوك القديم: رقم القناة الحقيقي (id) إن وُجد، وإلا ترتيبها في القائمة.
+     */
+    fun url(ch: Channel): String {
+        val prof = Profiles.active(app)
+        if (prof != null && prof.template.isNotBlank() && prof.host.isNotBlank()) return Profiles.buildUrl(prof, ch)
+        return url(if (ch.id >= 0) ch.id else ch.idx)
+    }
 
     fun isHeavy(idx: Int, m: Map<Int, Rate>): Boolean {
         val r = m[idx] ?: return false
@@ -452,6 +463,14 @@ class MainActivity : AppCompatActivity() {
             window.attributes = at
         }
         store = Store(this)
+        // البروفايل النشط هو المصدر: نزامن الآيبي والبورت مع الإعدادات القديمة
+        Profiles.active(this)?.let { pf ->
+            if (pf.host.isNotBlank()) {
+                store.host = pf.host
+                if (pf.protocol == Protocols.AVAILINK) store.webPort = pf.port
+                ReceiverApi.reset()
+            }
+        }
         rates = store.rates()
         favs = store.favs()
         libVLC = LibVLC(this, ArrayList<String>())
@@ -1029,7 +1048,8 @@ class MainActivity : AppCompatActivity() {
             "تسجيل الشاشة أو لقطة", "صورة داخل صورة",
             "ريموت Qmax GX6605", "ريموت Google TV", "ذراع الألعاب",
             "ضبط الطبق", "مشاركة صور وفيديو", "تشخيص الرسيفر", "الاشتراك والتفعيل",
-            "طريقة التشغيل", "عن البرنامج والمطوّر", "خروج"
+            "طريقة التشغيل", "عن البرنامج والمطوّر",
+            "الرسيفر والبروفايلات", "الريموت المبرمج", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
@@ -1052,7 +1072,9 @@ class MainActivity : AppCompatActivity() {
                     14 -> startActivity(Intent(this, ActivationActivity::class.java))
                     15 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
                     16 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    17 -> confirmExit()
+                    17 -> startActivity(Intent(this, ProfileActivity::class.java))
+                    18 -> startActivity(Intent(this, RemoteMapActivity::class.java))
+                    19 -> confirmExit()
                 }
             }
             .show()
