@@ -1679,8 +1679,15 @@ class MainActivity : AppCompatActivity() {
                 dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
                 emptyList<ApiChannel>()
             } else emptyList()
+            // أسماء التلفزيون نمرّرها لطلب الراديو حتى نرفض أي رد هو قائمة التلفزيون نفسها
+            val tvNames = HashSet<String>()
+            if (wantTv) {
+                tvNames.addAll(api.normalizedNames(tv))
+            } else {
+                tvNames.addAll(store.channels.filter { !it.isRadio }.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() })
+            }
             val radio = if (wantRadio) try {
-                api.fetchChannels(progress, dbg, null, true)
+                api.fetchChannels(progress, dbg, null, true, tvNames)
             } catch (e: Exception) {
                 emptyList<ApiChannel>()
             } else emptyList()
@@ -1714,23 +1721,25 @@ class MainActivity : AppCompatActivity() {
                         it.name, it.id, it.handle, it.tp, true, it.pos
                     )
                 }
-                val after = (if (wantTv) newTv else before.filter { !it.isRadio }) +
-                    (if (wantRadio) newRadio else before.filter { it.isRadio })
+                // لو رجع الجلب فاضي (رفض الرسيفر أو مفيش محطات) نسيبه زي ما هو ولا نمسح قائمة شغالة
+                val tvFinal = if (wantTv && newTv.isNotEmpty()) newTv else before.filter { !it.isRadio }
+                val radioFinal = if (wantRadio && newRadio.isNotEmpty()) newRadio else before.filter { it.isRadio }
+                val after = tvFinal + radioFinal
                 fun diff(a: List<Channel>, b: List<Channel>) = a.size != b.size ||
                     a.zip(b).any { it.first.idx != it.second.idx || it.first.name != it.second.name }
                 val changed = (wantTv && diff(before.filter { !it.isRadio }, newTv)) ||
                     (wantRadio && diff(before.filter { it.isRadio }, newRadio))
                 store.channels = after
                 store.imported = true
-                if (wantTv) store.tvCount = newTv.size
-                if (wantRadio) store.radioCount = newRadio.size
+                if (wantTv && newTv.isNotEmpty()) store.tvCount = newTv.size
+                if (wantRadio && newRadio.isNotEmpty()) store.radioCount = newRadio.size
                 if (wantTv && sats.isNotEmpty()) store.saveSatNames(sats)
                 if (changed) {
                     rates.clear()
                     store.saveRates(rates)
                 }
                 if (wantTv && tv.isEmpty()) toast("لم أجد قنوات تلفزيون")
-                if (wantRadio && radio.isEmpty()) toast("لم أجد محطات راديو")
+                if (wantRadio && radio.isEmpty()) toast("لم أجد محطات راديو على الرسيفر، والقائمة القديمة زي ما هي")
                 val last = store.lastIdx
                 current = allChannels().firstOrNull { it.idx == last } ?: store.channels.firstOrNull()
                 refreshList()

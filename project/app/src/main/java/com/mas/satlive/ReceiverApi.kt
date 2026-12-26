@@ -197,31 +197,51 @@ class ReceiverApi(private val store: Store) {
         return r
     }
 
-    /** مسارات قراءة الراديو التي نجرّبها بالترتيب، والمسار الذي نجح آخر مرة. */
-    private val radioCands: List<Pair<String, String?>> = listOf(
-        "/json/channel/listrange" to "type",
-        "/json/channel/radio/list" to null,
-        "/json/channel/listradio" to null,
-        "/json/channel/list/radio" to null
+    /**
+     * طرق قراءة الراديو بالترتيب. بعض رسيفرات Availink تعتبر type=1 هو التلفزيون
+     * وتعيد قائمة التلفزيون عند طلب الراديو، لذلك نبدأ بـtype=2 ونتحقق من كل رد.
+     */
+    private val radioCands: List<Pair<String, Map<String, String>>> = listOf(
+        "/json/channel/listrange" to mapOf("type" to "2"),
+        "/json/channel/listrange" to mapOf("type" to "1"),
+        "/json/channel/listrange" to mapOf("is_radio" to "1"),
+        "/json/channel/listrange" to mapOf("radio" to "1"),
+        "/json/channel/radio/list" to emptyMap(),
+        "/json/channel/listradio" to emptyMap(),
+        "/json/channel/list/radio" to emptyMap()
     )
     @Volatile private var radioPath = -1
 
-    private fun endpoints(radio: Boolean): List<Pair<String, String?>> {
-        if (!radio) return listOf("/json/channel/listrange" to null)
+    private fun endpoints(radio: Boolean): List<Pair<String, Map<String, String>>> {
+        if (!radio) return listOf("/json/channel/listrange" to emptyMap())
         val i = radioPath
         return if (i in radioCands.indices) listOf(radioCands[i]) + radioCands.filterIndexed { k, _ -> k != i } else radioCands
     }
 
-    private fun rememberEndpoint(radio: Boolean, path: String, extra: String?) {
+    private fun rememberEndpoint(radio: Boolean, path: String, params: Map<String, String>) {
         if (!radio) return
-        val i = radioCands.indexOfFirst { it.first == path && it.second == extra }
+        val i = radioCands.indexOfFirst { it.first == path && it.second == params }
         if (i >= 0) radioPath = i
     }
+
+    /**
+     * هل هذا الرد هو قائمة التلفزيون نفسها؟ يحدث لما يتجاهل الرسيفر معامل الراديو،
+     * وساعتها كانت محطات الراديو تظهر بأسماء قنوات التلفزيون.
+     */
+    private fun looksLikeTv(got: List<ApiChannel>, tvNames: Set<String>): Boolean {
+        if (tvNames.isEmpty() || got.isEmpty()) return false
+        val hits = got.count { tvNames.contains(norm(it.name)) }
+        return hits * 4 >= got.size * 3
+    }
+
+    /** أسماء القنوات مطبَّعة للمقارنة. */
+    fun normalizedNames(list: List<ApiChannel>): Set<String> = list.map { norm(it.name) }.toSet()
 
     /** قراءة قائمة القنوات على دفعات (الرسيفر يرفض الطلب الكامل: too much channel num). */
     fun fetchChannels(
         onProgress: (Int) -> Unit, debug: StringBuilder,
-        satOut: MutableMap<Int, String>? = null, radio: Boolean = false
+        satOut: MutableMap<Int, String>? = null, radio: Boolean = false,
+        avoidNames: Set<String> = emptySet()
     ): List<ApiChannel> {
         val all = ArrayList<ApiChannel>()
         val groupNames = HashMap<Int, String>()
@@ -232,20 +252,33 @@ class ReceiverApi(private val store: Store) {
         while (start < 6000 && guard++ < 400) {
             var got: List<ApiChannel> = emptyList()
             var raw = ""
-            for ((path, extra) in endpoints(radio)) {
+            var accepted: Pair<String, Map<String, String>>? = null
+            for (cand in endpoints(radio)) {
+                if (got.isNotEmpty()) break
+                val path = cand.first
+                val extra = cand.second
                 val params = LinkedHashMap<String, String>()
                 params["start"] = start.toString()
                 params["end"] = (start + page - 1).toString()
-                if (extra != null) params[extra] = "1"
+                params.putAll(extra)
                 for (method in listOf("GET", "POST")) {
                     val r = call(method, path, params)
-                    raw = "$method $path start=$start end=${start + page - 1} -> ${r.code} ${r.body}"
-                    got = parseChannels(r.body)
-                    if (got.isNotEmpty()) { groupNames(r.body, groupNames); rememberEndpoint(radio, path, extra); break }
+                    raw = "$method $path $extra start=$start end=${start + page - 1} -> ${r.code} ${r.body}"
+                    val parsed = parseChannels(r.body)
+                    if (parsed.isNotEmpty()) {
+                        if (radio && looksLikeTv(parsed, avoidNames)) {
+                            debug.append("تجاهل $path $extra: أعاد قائمة التلفزيون\n")
+                        } else {
+                            got = parsed
+                            accepted = cand
+                            groupNames(r.body, groupNames)
+                        }
+                        break
+                    }
                     Thread.sleep(150)
                 }
-                if (got.isNotEmpty()) break
             }
+            if (got.isNotEmpty() && accepted != null) rememberEndpoint(radio, accepted.first, accepted.second)
             if (got.isEmpty()) {
                 if (all.isEmpty()) {
                     debug.append(raw.take(1500)).append('\n')
@@ -282,15 +315,25 @@ class ReceiverApi(private val store: Store) {
      * نستخدمه حتى لا نجلب القوائم مرتين بلا تغيير.
      */
     fun fetchCount(radio: Boolean): Int? {
-        val params = LinkedHashMap<String, String>()
-        params["start"] = "0"
-        params["end"] = "0"
-        if (radio) params["type"] = "1"
-        for (method in listOf("GET", "POST")) {
-            val r = call(method, "/json/channel/listrange", params)
-            if (r.code !in 200..299) continue
-            val n = totalFrom(r.body)
-            if (n != null) return n
+        val cands = if (radio) {
+            val list = ArrayList<Pair<String, Map<String, String>>>()
+            if (radioPath in radioCands.indices) list.add(radioCands[radioPath])
+            for (c in radioCands) if (!list.contains(c)) list.add(c)
+            list
+        } else {
+            listOf("/json/channel/listrange" to emptyMap<String, String>())
+        }
+        for ((path, extra) in cands) {
+            val params = LinkedHashMap<String, String>()
+            params["start"] = "0"
+            params["end"] = "0"
+            params.putAll(extra)
+            for (method in listOf("GET", "POST")) {
+                val r = call(method, path, params)
+                if (r.code !in 200..299) continue
+                val n = totalFrom(r.body)
+                if (n != null) return n
+            }
         }
         return null
     }
