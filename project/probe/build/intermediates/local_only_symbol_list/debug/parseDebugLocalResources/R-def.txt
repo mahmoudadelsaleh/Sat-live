@@ -1,3 +1,8 @@
 R_DEF: Internal format may change without notice
 local
+color probe_accent
+color probe_bg
+drawable ic_probe_foreground
+mipmap ic_launcher
+mipmap ic_launcher_round
 style Theme.Probe

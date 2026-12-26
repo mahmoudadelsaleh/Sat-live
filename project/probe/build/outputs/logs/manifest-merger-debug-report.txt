@@ -1,9 +1,9 @@
 -- Merging decision tree log ---
 manifest
-ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-25:12
-INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-25:12
-INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-25:12
-INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-25:12
+ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-27:12
+INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-27:12
+INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-27:12
+INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:2:1-27:12
 MERGED from [com.google.android.material:material:1.12.0] /home/sandbox/.gradle/caches/8.9/transforms/d43f65daf7e20aa9ebd67395a581b86d/transformed/material-1.12.0/AndroidManifest.xml:17:1-24:12
 MERGED from [androidx.appcompat:appcompat-resources:1.7.0] /home/sandbox/.gradle/caches/8.9/transforms/9ae29ff85ad2ec3db564df7574b94ee1/transformed/appcompat-resources-1.7.0/AndroidManifest.xml:2:1-7:12
 MERGED from [androidx.constraintlayout:constraintlayout:2.0.1] /home/sandbox/.gradle/caches/8.9/transforms/5924f688fdcc6f5f6c8e5e0c6910cd2c/transformed/constraintlayout-2.0.1/AndroidManifest.xml:2:1-11:12
@@ -70,8 +70,8 @@ ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:7:5-86
 	android:name
 		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:7:22-83
 application
-ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:9:5-24:19
-INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:9:5-24:19
+ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:9:5-26:19
+INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:9:5-26:19
 MERGED from [com.google.android.material:material:1.12.0] /home/sandbox/.gradle/caches/8.9/transforms/d43f65daf7e20aa9ebd67395a581b86d/transformed/material-1.12.0/AndroidManifest.xml:22:5-20
 MERGED from [com.google.android.material:material:1.12.0] /home/sandbox/.gradle/caches/8.9/transforms/d43f65daf7e20aa9ebd67395a581b86d/transformed/material-1.12.0/AndroidManifest.xml:22:5-20
 MERGED from [androidx.constraintlayout:constraintlayout:2.0.1] /home/sandbox/.gradle/caches/8.9/transforms/5924f688fdcc6f5f6c8e5e0c6910cd2c/transformed/constraintlayout-2.0.1/AndroidManifest.xml:9:5-20
@@ -93,33 +93,37 @@ MERGED from [androidx.startup:startup-runtime:1.1.1] /home/sandbox/.gradle/cache
 	android:appComponentFactory
 		ADDED from [androidx.core:core:1.13.0] /home/sandbox/.gradle/caches/8.9/transforms/e7af79a55edc4ff90ad16c220c1e8735/transformed/core-1.13.0/AndroidManifest.xml:28:18-86
 	android:supportsRtl
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:12:9-35
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:14:9-35
 	android:label
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:11:9-38
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:13:9-38
+	android:roundIcon
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:12:9-54
+	android:icon
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:11:9-43
 	android:allowBackup
 		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:10:9-36
 	android:theme
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:14:9-43
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:16:9-43
 	android:usesCleartextTraffic
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:13:9-44
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:15:9-44
 activity#com.mas.satlive.probe.ProbeActivity
-ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:15:9-23:20
+ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:17:9-25:20
 	android:exported
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:17:13-36
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:19:13-36
 	android:configChanges
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:18:13-74
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:20:13-74
 	android:name
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:16:13-42
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:18:13-42
 intent-filter#action:name:android.intent.action.MAIN+category:name:android.intent.category.LAUNCHER
-ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:19:13-22:29
+ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:21:13-24:29
 action#android.intent.action.MAIN
-ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:20:17-69
+ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:22:17-69
 	android:name
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:20:25-66
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:22:25-66
 category#android.intent.category.LAUNCHER
-ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:21:17-77
+ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:23:17-77
 	android:name
-		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:21:27-74
+		ADDED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml:23:27-74
 uses-sdk
 INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml reason: use-sdk injection requested
 INJECTED from /workspace/satlive/project/probe/src/main/AndroidManifest.xml

@@ -11,11 +11,24 @@ android {
         applicationId = "com.mas.satlive.probe"
         minSdk = 26
         targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
-    buildTypes { release { isMinifyEnabled = false } }
+    // نفس مفتاح التطبيق الرئيسي، عشان يتوقّع بنفس الطريقة اللي بتشتغل عنده
+    signingConfigs {
+        getByName("debug") {
+            storeFile = file("../app/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
+    buildTypes {
+        getByName("debug") { signingConfig = signingConfigs.getByName("debug") }
+        release { isMinifyEnabled = false }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
