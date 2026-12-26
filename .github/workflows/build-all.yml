@@ -1,0 +1,72 @@
+name: Build SatLive + Activator
+
+# يبني التطبيق الأساسي وأداة التفعيل معاً، ويشغّل اختبارات صيغة الأكواد.
+on:
+  push:
+    branches: [main, master, instinct/fixes-1.4.1, instinct/activator]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-all-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: اختبار صيغة الأكواد (أداة التفعيل)
+        working-directory: project
+        run: gradle :activator:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: بناء التطبيق الأساسي
+        working-directory: project
+        run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: بناء أداة التفعيل
+        working-directory: project
+        run: gradle :activator:assembleDebug --no-daemon --stacktrace
+
+      - name: رفع ملفات APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: satlive-apks-${{ github.run_number }}
+          path: |
+            project/app/build/outputs/apk/debug/*.apk
+            project/activator/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: رفع تقرير الاختبارات
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: activator-tests-${{ github.run_number }}
+          path: project/activator/build/reports/tests
+          if-no-files-found: ignore
+
+      - name: رفع تقارير الأخطاء عند الفشل
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports-all-${{ github.run_number }}
+          path: |
+            project/app/build/reports
+            project/activator/build/reports
+          if-no-files-found: ignore
