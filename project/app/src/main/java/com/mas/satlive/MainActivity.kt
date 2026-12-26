@@ -1819,7 +1819,8 @@ class MainActivity : AppCompatActivity() {
     private fun updateRadioStage() {
         if (!::radioStage.isInitialized) return
         val ch = current
-        val radioNow = typeFilter == 1 || (ch != null && ch.isRadio)
+        // تظهر شاشة الراديو حين تكون المحطة المشغّلة راديو، أو حين تكون قائمة الراديو مفتوحة ولا شيء يعمل
+        val radioNow = (ch != null && ch.idx != 0 && ch.isRadio) || (typeFilter == 1 && stopped)
         if (!radioNow) {
             radioStage.visibility = View.GONE
             return
