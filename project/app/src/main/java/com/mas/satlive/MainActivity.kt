@@ -1357,10 +1357,17 @@ class MainActivity : AppCompatActivity() {
                 videoBox.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
                 lockOverlay = ov
             }
+            // القفل بيخلي الصورة نضيفة: شريط صغير فوق بس، والأزرار بتختفي لحد الفتح
+            topBar.visibility = View.GONE
+            btnAspect.visibility = View.GONE
             showHint("🔒 اللمس مقفل — ٣ ضغطات تفتحه")
         } else {
             lockOverlay?.let { videoBox.removeView(it) }
             lockOverlay = null
+            if (!pipMode) {
+                topBar.visibility = View.VISIBLE
+                btnAspect.visibility = View.VISIBLE
+            }
             showHint("🔓 اللمس مفتوح")
         }
     }
