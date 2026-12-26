@@ -52,6 +52,18 @@ jobs:
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      # تطبيق الفحص SatLive Probe: موديول مستقل جوه نفس المشروع
+      - name: Build SatLive Probe
+        working-directory: project
+        run: gradle :probe:assembleDebug --no-daemon --stacktrace
+
+      - name: Upload SatLive Probe APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SatLiveProbe-APK-${{ github.run_number }}
+          path: project/probe/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
       - name: Upload build reports on failure
         if: failure()
         uses: actions/upload-artifact@v4
