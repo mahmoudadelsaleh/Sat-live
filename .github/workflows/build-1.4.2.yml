@@ -1,0 +1,56 @@
+name: Build SatLive 1.4.2
+
+# بناء نسخة 1.4.2 من المشروع المفكوك في مجلد project/
+# (نبني من الملفات مباشرة، والملفان SatLive.zip و SatLive-1.4.1.zip باقيان كما هما)
+
+on:
+  push:
+    branches: [instinct/fixes-1.4.1]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-142-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Build debug APK
+        working-directory: project
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SatLive-1.4.2-APK-${{ github.run_number }}
+          path: project/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+
+      - name: Upload build reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-reports-1.4.2
+          path: |
+            project/app/build/reports
+            project/app/build/outputs/logs
+          if-no-files-found: ignore
