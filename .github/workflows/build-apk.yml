@@ -1,4 +1,4 @@
-name: Build SatLive 1.4.2
+name: Build SatLive APK
 
 # بناء نسخة 1.4.2 من المشروع المفكوك في مجلد project/
 # (نبني من الملفات مباشرة، والملفان SatLive.zip و SatLive-1.4.1.zip باقيان كما هما)
@@ -34,6 +34,13 @@ jobs:
         with:
           gradle-version: '8.9'
 
+      - name: Read version name
+        id: ver
+        run: |
+          V=$(grep -oP 'versionName = "\K[^"]+' project/app/build.gradle.kts | head -1)
+          echo "version: $V"
+          echo "v=$V" >> "$GITHUB_OUTPUT"
+
       - name: Build debug APK
         working-directory: project
         run: gradle assembleDebug --no-daemon --stacktrace
@@ -41,7 +48,7 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: SatLive-1.4.2-APK-${{ github.run_number }}
+          name: SatLive-${{ steps.ver.outputs.v }}-APK-${{ github.run_number }}
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
@@ -49,7 +56,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: build-reports-1.4.2
+          name: build-reports
           path: |
             project/app/build/reports
             project/app/build/outputs/logs
