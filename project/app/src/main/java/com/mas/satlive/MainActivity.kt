@@ -389,6 +389,7 @@ class MainActivity : AppCompatActivity() {
     private var overlayList: ChannelOverlay? = null
     private var pipMode = false
     private var pendingCapture = 0
+    private var scanCancel = false
     private var currentPage = 0
     private var licState: License.State? = null
     private var overlay: FrameLayout? = null
@@ -982,10 +983,7 @@ class MainActivity : AppCompatActivity() {
                     if (tvN != null) {
                         if (store.tvCount >= 0 && tvN != store.tvCount) need = true else store.tvCount = tvN
                     }
-                    val rN = api.fetchCount(true)
-                    if (rN != null) {
-                        if (store.radioCount >= 0 && rN != store.radioCount) need = true else store.radioCount = rN
-                    }
+                    // عدد الراديو ما بيتقاسش بنفس الطريقة (القائمة بتتعلّم أو بتتجاب صراحة)
                 } catch (e: Exception) { }
                 if (need) importFromReceiver(2, true)
             }
@@ -1664,10 +1662,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun chooseFetch() {
-        val opts = arrayOf("قنوات التلفزيون فقط", "محطات الراديو فقط", "التلفزيون والراديو معاً")
+        val opts = arrayOf(
+            "قنوات التلفزيون فقط", "محطات الراديو فقط", "التلفزيون والراديو معاً",
+            "تعلّم قائمة الراديو بالمسح (أبطأ لكنه يشتغل لو القائمة مش بترجع)"
+        )
         AlertDialog.Builder(this)
             .setTitle("جلب القنوات من الرسيفر")
-            .setItems(opts) { _, which -> importFromReceiver(which) }
+            .setItems(opts) { _, which ->
+                if (which == 3) learnRadioList() else importFromReceiver(which)
+            }
             .setNegativeButton("إلغاء", null)
             .show()
     }
@@ -1700,8 +1703,9 @@ class MainActivity : AppCompatActivity() {
                 tvNames.addAll(store.channels.filter { !it.isRadio }.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() })
             }
             val radio = if (wantRadio) try {
-                api.fetchChannels(progress, dbg, null, true, tvNames)
+                fetchRadioList(api, progress, dbg, tvNames)
             } catch (e: Exception) {
+                dbg.append("radio: " + e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
                 emptyList<ApiChannel>()
             } else emptyList()
             runOnUiThread {
@@ -1760,6 +1764,146 @@ class MainActivity : AppCompatActivity() {
                 if (!silent) toast("تم جلب ${after.size} قناة ومحطة")
                 remotePage.refreshNow()
                 if (started && !scanning) current?.let { play(it) }
+            }
+        }
+    }
+
+    /**
+     * قائمة الراديو على رسيفرات Availink: القائمة مفلترة بحقل service (1 = تلفزيون).
+     * الترتيب: service=2، ثم service=0 مع فصل العناصر بالخدمة، ثم تبديل وضع الرسيفر وقراءة القائمة.
+     * لو كل ده رجع قائمة التلفزيون، نرجّع فاضي (وفيه «تعلّم قائمة الراديو» بالمسح).
+     */
+    private fun fetchRadioList(
+        api: ReceiverApi, progress: (Int) -> Unit, dbg: StringBuilder, tvNames: Set<String>
+    ): List<ApiChannel> {
+        // ١) service=2 مباشرة
+        val s2 = api.fetchList(2, progress, dbg)
+        if (s2.isNotEmpty() && !looksLikeTv(s2, tvNames)) {
+            dbg.append("الراديو من service=2: ${s2.size}\n")
+            return s2.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
+        }
+        dbg.append("service=2 رجع ${s2.size} عنصر ومش راديو\n")
+
+        // ٢) service=0 (كل الخدمات) ثم نفصل بالحقل service جوه كل عنصر
+        val s0 = api.fetchList(0, progress, dbg)
+        if (s0.isNotEmpty()) {
+            val only = s0.filter { it.service == 2 || (it.service < 0 && it.isRadio) }
+            if (only.isNotEmpty() && !looksLikeTv(only, tvNames)) {
+                dbg.append("الراديو من service=0: ${only.size} من ${s0.size}\n")
+                return only.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
+            }
+            dbg.append("service=0 رجع ${s0.size} عنصر ومفيش فيهم راديو\n")
+        }
+
+        // ٣) القائمة تتبع وضع الرسيفر: نحوّله للراديو ونقرأ، ولو ما لقيناش نرجّعه زي ما كان
+        val wasRadio = store.rxMode == 1
+        if (!wasRadio) {
+            api.key("tv_radio")
+            store.rxMode = 1
+            try { Thread.sleep(900) } catch (e: Exception) { }
+        }
+        val mode = api.fetchList(null, progress, dbg)
+        if (mode.isNotEmpty() && !looksLikeTv(mode, tvNames)) {
+            dbg.append("الراديو من وضع الرسيفر: ${mode.size}\n")
+            return mode.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
+        }
+        if (!wasRadio) {
+            api.key("tv_radio")
+            store.rxMode = 0
+        }
+        dbg.append("كل محاولات الراديو رجعت قائمة التلفزيون أو فاضية\n")
+        return emptyList()
+    }
+
+    /** هل الرد هو قائمة التلفزيون نفسها؟ */
+    private fun looksLikeTv(got: List<ApiChannel>, tvNames: Set<String>): Boolean {
+        if (tvNames.isEmpty() || got.isEmpty()) return false
+        val hits = got.count { tvNames.contains(it.name.lowercase().replace(Regex("\\s+"), " ").trim()) }
+        return hits * 4 >= got.size * 3
+    }
+
+    /** حل أخير: تعلّم محطات الراديو بالمسح — يحوّل الرسيفر للراديو ويجرّب الأرقام ويقرأ اسم كل محطة. */
+    private fun learnRadioList() {
+        AlertDialog.Builder(this)
+            .setTitle("تعلّم قائمة الراديو بالمسح")
+            .setMessage(
+                "التطبيق هيحوّل الرسيفر للراديو، وبعدين يجرّب الأرقام من ١ لآخر رقم ويقرأ اسم كل محطة من الرسيفر نفسه، " +
+                    "وبعدها يرجّع وضعك وقناتك زي ما كانوا.\n\nالوقت المتوقع من دقيقتين لخمس دقائق. تقدر توقف في أي لحظة " +
+                    "وكل اللي اتجمع هيتحفظ."
+            )
+            .setPositiveButton("ابدأ") { _, _ -> runRadioScan() }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun runRadioScan() {
+        val api = ReceiverApi.shared(this)
+        scanCancel = false
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("مسح محطات الراديو")
+            .setMessage("…")
+            .setCancelable(false)
+            .setNegativeButton("إيقاف") { _, _ -> scanCancel = true }
+            .create()
+        dlg.show()
+        thread {
+            val dbg = StringBuilder()
+            val beforeMode = store.rxMode
+            val before = try { api.currentChannel() } catch (e: Exception) { null }
+            val found = LinkedHashMap<Int, ApiChannel>()
+            var total = 0
+            try {
+                if (beforeMode != 1) {
+                    api.key("tv_radio")
+                    store.rxMode = 1
+                    Thread.sleep(900)
+                }
+                total = api.serviceCount(dbg) ?: api.listNum(dbg) ?: 0
+                if (total <= 0) total = 300
+                if (total > 900) total = 900
+                var lastId = -2
+                for (n in 1..total) {
+                    if (scanCancel) break
+                    val done = n
+                    runOnUiThread { if (dlg.isShowing) dlg.setMessage("أجرّب رقم $done من $total — لقيت ${found.size} محطة") }
+                    api.sendChannelNumber(n, store.okAfterDigits) { scanCancel }
+                    try { Thread.sleep(260) } catch (e: Exception) { }
+                    val cur = api.currentChannel() ?: continue
+                    val nm = cur.name.trim()
+                    if (nm.isEmpty()) continue
+                    if (cur.id == lastId) continue
+                    lastId = cur.id
+                    if (!found.containsKey(n)) {
+                        found[n] = ApiChannel(n, cur.id, nm, -1, cur.tp, -1, true)
+                    }
+                }
+            } catch (e: Exception) {
+                dbg.append("scan: " + (e.message ?: ""))
+            }
+            try {
+                if (beforeMode != 1) {
+                    api.key("tv_radio")
+                    store.rxMode = 0
+                }
+                if (before != null) {
+                    val ch = store.channels.firstOrNull { it.id >= 0 && it.id == before.id }
+                    if (ch != null) api.sendChannelNumber(if (ch.num > 0) ch.num else ch.idx, store.okAfterDigits) { false }
+                }
+            } catch (e: Exception) { }
+            runOnUiThread {
+                if (dlg.isShowing) dlg.dismiss()
+                if (found.isEmpty()) {
+                    toast("لم أجد محطات. جرّب تاني والرسيفر شغّال على الراديو.")
+                } else {
+                    val radio = found.entries.map { e ->
+                        Channel(10000 + e.key, e.value.name, e.value.id, -1, e.value.tp, true, e.key)
+                    }
+                    store.channels = store.channels.filter { !it.isRadio } + radio
+                    store.radioCount = radio.size
+                    refreshList()
+                    refreshOverlay()
+                    toast("تم تعلّم ${radio.size} محطة راديو")
+                }
             }
         }
     }

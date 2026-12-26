@@ -108,12 +108,84 @@ class ReceiverApi(private val store: Store) {
     }
 
     /** القناة الحالية في الرسيفر (الرقم الداخلي، الاسم، التردد tp) */
+    /** يشيل حروف التحكم اللي بتيجي من الرسيفر في أول الأسماء (ظهرت في تشخيص جهازه). */
+    fun clean(s: String): String =
+        s.filter { it.code >= 32 && it.code != 127 && it.code !in 128..159 }.replace(Regex("\\s+"), " ").trim()
+
     fun currentChannel(): CurChannel? {
         val r = call("GET", "/json/channel/current")
         return try {
             val o = org.json.JSONObject(r.body).optJSONObject("channel_current") ?: return null
-            CurChannel(o.optInt("channel_id", -1), o.optString("channel_name", ""), o.optInt("tp", -1))
+            CurChannel(o.optInt("channel_id", -1), clean(o.optString("channel_name", "")), o.optInt("tp", -1))
         } catch (e: Exception) { null }
+    }
+
+    /** عدد قنوات الخدمة الحالية: POST /api/channel/servicenum operate=getservice_num. */
+    fun serviceCount(debug: StringBuilder? = null): Int? {
+        for (m in listOf("POST", "GET")) {
+            val r = call(m, "/api/channel/servicenum", mapOf("operate" to "getservice_num"))
+            if (debug != null) debug.append("$m servicenum -> ${r.code} ${r.body.take(120)}\n")
+            intField(r.body, "num")?.let { return it }
+        }
+        return null
+    }
+
+    /** إجمالي القنوات: POST /json/channel/list/num. */
+    fun listNum(debug: StringBuilder? = null): Int? {
+        for (m in listOf("POST", "GET")) {
+            val r = call(m, "/json/channel/list/num")
+            if (debug != null) debug.append("$m list/num -> ${r.code} ${r.body.take(120)}\n")
+            intField(r.body, "num")?.let { return it }
+        }
+        return null
+    }
+
+    private fun intField(json: String, key: String): Int? = try {
+        val o = org.json.JSONObject(json)
+        if (o.has(key)) o.optInt(key, -1).takeIf { it >= 0 } else null
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * قراءة قائمة القنوات مع فلتر الخدمة (service=1 تلفزيون، 2 راديو، 0 الكل، null بدون فلتر).
+     * GET فقط: هذا الرسيفر يرجّع 404 على POST لـlistrange.
+     */
+    fun fetchList(
+        service: Int?, onProgress: (Int) -> Unit, debug: StringBuilder,
+        stop: () -> Boolean = { false }
+    ): List<ApiChannel> {
+        val all = ArrayList<ApiChannel>()
+        val seen = HashSet<String>()
+        var start = 0
+        var page = 50
+        var guard = 0
+        while (start < 6000 && guard++ < 400) {
+            if (stop()) break
+            val params = LinkedHashMap<String, String>()
+            params["start"] = start.toString()
+            params["end"] = (start + page - 1).toString()
+            if (service != null) params["service"] = service.toString()
+            val r = call("GET", "/json/channel/listrange", params)
+            debug.append("GET listrange service=$service start=$start end=${start + page - 1} -> ${r.code} ${r.body.take(100)}\n")
+            if (r.code !in 200..299) break
+            val got = parseChannels(r.body)
+            if (got.isEmpty()) break
+            var added = 0
+            for (c in got) {
+                val key = "${c.id}|${c.handle}|${c.name}"
+                if (seen.add(key)) {
+                    all.add(c.copy(pos = all.size + 1))
+                    added++
+                }
+            }
+            onProgress(all.size)
+            if (added == 0) break
+            if (got.size < page) page = maxOf(10, got.size)
+            start += got.size.coerceAtLeast(1)
+            Thread.sleep(120)
+        }
+        return all
     }
 
     private fun norm(x: String) = x.lowercase().replace(Regex("\\s+"), " ").trim()
@@ -371,7 +443,7 @@ class ReceiverApi(private val store: Store) {
             for (i in 0 until arr.length()) {
                 val o = arr.optJSONObject(i) ?: continue
                 if (o.optInt("parent_handle", -1) == 0) {
-                    out[o.optInt("handle", -1)] = o.optString("name").filter { it.code >= 32 }.trim()
+                    out[o.optInt("handle", -1)] = clean(o.optString("name"))
                 }
             }
         } catch (e: Exception) { }
@@ -396,14 +468,15 @@ class ReceiverApi(private val store: Store) {
     /** أي كائن فيه name و tp (وليس مجموعة) يُعتبر قناة، مهما كان اسم المصفوفة. */
     private fun collect(v: Any?, out: MutableList<ApiChannel>) {
         if (v is org.json.JSONObject) {
-            val name = firstStr(v, "name", "channel_name", "cname")
+            val name = clean(firstStr(v, "name", "channel_name", "cname"))
             if (name.isNotEmpty() && v.has("tp") && !v.has("subs") && !v.has("sub_child")) {
                 out.add(
                     ApiChannel(
                         0, firstInt(v, "id", "channel_id", "cid"), name,
                         firstInt(v, "handle"), firstInt(v, "tp"),
                         v.optJSONArray("sub_child_handle")?.optInt(0, -1) ?: -1,
-                        v.optInt("is_radio", -1) == 1 || v.optInt("radio", -1) == 1
+                        v.optInt("is_radio", -1) == 1 || v.optInt("radio", -1) == 1 || v.optInt("service", -1) == 2,
+                        v.optInt("service", -1)
                     )
                 )
                 return
@@ -418,7 +491,9 @@ class ReceiverApi(private val store: Store) {
 
 data class ApiChannel(
     val pos: Int, val id: Int, val name: String, val handle: Int, val tp: Int,
-    val sat: Int = -1, val isRadio: Boolean = false
+    val sat: Int = -1, val isRadio: Boolean = false,
+    /** الخدمة كما يرسلها الرسيفر: 1 تلفزيون، 2 راديو (أو -1 لو مش موجودة). */
+    val service: Int = -1
 )
 
 data class SwitchResult(val ok: Boolean, val log: String)
