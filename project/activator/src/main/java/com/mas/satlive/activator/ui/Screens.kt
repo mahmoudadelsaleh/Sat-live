@@ -381,12 +381,27 @@ private fun GeneratorScreen() {
                         )
                     }
                 }
-                Text(
-                    text = plan.name + " · " + plan.price + " جنيه",
-                    color = Muted,
-                    fontSize = 12.sp,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 10.dp)
+                ) {
+                    Text(
+                        text = plan.name,
+                        color = OnBg,
+                        fontSize = 12.5.sp,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(color = CardBg2, shape = RoundedCornerShape(9.dp)) {
+                        Text(
+                            text = plan.price.toString() + " جنيه",
+                            color = Amber,
+                            fontSize = 11.5.sp,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                }
 
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -522,7 +537,7 @@ private fun GeneratorScreen() {
                             )
                         }
                         Text(
-                            text = rec.plan + " · " +
+                            text = rec.plan + "، " +
                                 (if (rec.days == 0) "دائم" else rec.days.toString() + " يوماً"),
                             color = Muted,
                             fontSize = 12.sp,
@@ -619,14 +634,20 @@ internal fun ResultCard(r: ResultUi, onCopy: () -> Unit, onShare: () -> Unit) {
             }
         }
         Text(
+            text = "الخطة: " + r.planName,
+            color = OnBg,
+            fontSize = 12.sp,
+            modifier = Modifier.padding(top = 10.dp)
+        )
+        Text(
             text = if (r.days == 0) {
-                r.planName + " · بدون تاريخ انتهاء"
+                "بدون تاريخ انتهاء"
             } else {
-                r.planName + " · " + r.days.toString() + " يوماً · ينتهي " + ltr(r.expiry)
+                "المدة: " + r.days.toString() + " يوماً، ينتهي " + ltr(r.expiry)
             },
             color = Muted,
             fontSize = 12.sp,
-            modifier = Modifier.padding(top = 10.dp)
+            modifier = Modifier.padding(top = 2.dp)
         )
         Text(
             text = "الجهاز: " + ltr(r.device),
