@@ -118,7 +118,7 @@ private fun Brand(size: Int = 60) {
         Image(
             painter = painterResource(id = R.drawable.ic_mark),
             contentDescription = null,
-            modifier = Modifier.size((size * 0.62f).dp)
+            modifier = Modifier.size((size * 0.70f).dp)
         )
     }
 }
@@ -195,6 +195,7 @@ private fun LockScreen() {
                             error = null
                         },
                         singleLine = true,
+                        placeholder = { Text("••••••••", color = Muted, fontSize = 15.sp) },
                         visualTransformation = PasswordVisualTransformation(),
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Password,
@@ -343,7 +344,7 @@ private fun GeneratorScreen() {
                     },
                     singleLine = true,
                     placeholder = { Text("XXXX-XXXX-XXXXX", style = monoStyle, color = Muted) },
-                    textStyle = monoStyle.copy(color = OnBg, fontSize = 16.sp, letterSpacing = 1.2.sp),
+                    textStyle = monoStyle.copy(color = OnBg, fontSize = 16.sp, letterSpacing = 1.2.sp, textDirection = TextDirection.Rtl),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Ascii,
                         imeAction = ImeAction.Next
@@ -413,7 +414,7 @@ private fun GeneratorScreen() {
                     singleLine = true,
                     label = { Text("عدد الأيام") },
                     placeholder = { Text("0 = دائم") },
-                    textStyle = monoStyle.copy(color = OnBg, fontSize = 15.sp),
+                    textStyle = monoStyle.copy(color = OnBg, fontSize = 15.sp, textDirection = TextDirection.Rtl),
                     keyboardOptions = KeyboardOptions(
                         keyboardType = KeyboardType.Number,
                         imeAction = ImeAction.Done
@@ -618,8 +619,11 @@ internal fun ResultCard(r: ResultUi, onCopy: () -> Unit, onShare: () -> Unit) {
             }
         }
         Text(
-            text = r.planName + " · " + (if (r.days == 0) "دائم" else r.days.toString() + " يوماً") +
-                " · ينتهي " + ltr(r.expiry),
+            text = if (r.days == 0) {
+                r.planName + " · بدون تاريخ انتهاء"
+            } else {
+                r.planName + " · " + r.days.toString() + " يوماً · ينتهي " + ltr(r.expiry)
+            },
             color = Muted,
             fontSize = 12.sp,
             modifier = Modifier.padding(top = 10.dp)
