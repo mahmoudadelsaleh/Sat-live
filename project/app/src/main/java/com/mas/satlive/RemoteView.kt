@@ -3,6 +3,7 @@ package com.mas.satlive
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.res.ColorStateList
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -92,6 +93,13 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private lateinit var tvInfoNet: TextView
     private lateinit var tvInfoState: TextView
 
+    // كاش: قراءة الشبكة والبروفايل والشعار بتحصل في الخلفية، مش على الخيط الرئيسي مع كل تحديث
+    @Volatile private var cachedIp: String? = null
+    private var ipAt = 0L
+    @Volatile private var infoPort = -1
+    private val logoCache = HashMap<String, Bitmap?>()
+    private var logoFor = ""
+
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     private val GREEN = hex("#66BB6A")
@@ -102,6 +110,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         "channel_up", "channel_down", "up", "down", "enter", "recall", "tv_radio", "fav", "pageup", "pagedown",
         "source", "sat", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"
     )
+
+    private val refreshLater = Runnable { refreshNow() }
 
     private val poll = object : Runnable {
         override fun run() {
@@ -391,6 +401,13 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     fun refreshNow() {
         exec.execute {
+            // قراءة الشبكة (NetworkInterface) والبروفايل كانت على الخيط الرئيسي مع كل تحديث
+            if (System.currentTimeMillis() - ipAt > 30000) {
+                cachedIp = localIp()
+                ipAt = System.currentTimeMillis()
+            }
+            val p = try { Profiles.active(act)?.port ?: -1 } catch (e: Exception) { -1 }
+            infoPort = if (p > 0) p else store.webPort
             val cur = api.currentChannel()
             post { lastCur = cur; applyCurrent(cur) }
         }
@@ -398,8 +415,30 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     fun refreshLogo() { setLogo(currentName) }
 
+    /**
+     * الشعار: كان بيتقرأ من الملفات ويتفك ترميزه على الخيط الرئيسي مع كل تحديث للقناة.
+     * بقى كاش في الذاكرة، وأول قراءة بتحصل في الخلفية والحرف الأول بيظهر فورًا.
+     */
     private fun setLogo(name: String) {
-        val bmp = if (name.isEmpty()) null else LogoStore.load(act, name)
+        logoFor = name
+        if (logoCache.containsKey(name)) {
+            applyLogo(name, logoCache[name])
+            return
+        }
+        applyLogo(name, null)
+        if (name.isEmpty()) {
+            logoCache[name] = null
+            return
+        }
+        exec.execute {
+            val b = LogoStore.load(act, name)
+            if (logoCache.size > 24) logoCache.clear()
+            logoCache[name] = b
+            post { if (logoFor == name) applyLogo(name, b) }
+        }
+    }
+
+    private fun applyLogo(name: String, bmp: Bitmap?) {
         if (bmp != null) {
             logoImg.setImageBitmap(bmp)
             logoInitial.visibility = View.GONE
@@ -453,9 +492,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     /** المنفذ النشط وحالة الشبكة وحالة التشغيل/التسجيل في الريموت. */
     private fun refreshInfo() {
         try {
-            val prof = Profiles.active(act)
-            val port = if (prof != null && prof.port > 0) prof.port else store.webPort
-            tvInfoPort.text = "المنفذ: $port • بث ${store.streamPort}"
+            tvInfoPort.text = "المنفذ: ${if (infoPort > 0) infoPort else store.webPort} • بث ${store.streamPort}"
             tvInfoNet.text = netText()
             tvInfoState.text = stateText()
         } catch (e: Exception) { }
@@ -465,7 +502,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         val cm = act.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork)
         val wifi = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
-        val ip = localIp()
+        val ip = cachedIp
         (if (wifi) "📶 واي فاي" else "📡 شبكة أخرى") + (if (ip != null) " • $ip" else "")
     } catch (e: Exception) {
         "الشبكة: غير معروفة"
@@ -580,6 +617,10 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             // زر TV/RADIO يقلب وضع الرسيفر، فنحدّث ما نعرفه عنه حتى لا نضغطه مرتين بلا داعٍ
             "tv_radio" -> store.rxMode = if (store.rxMode == 1) 0 else 1
         }
-        if (name in chKeys) postDelayed({ refreshNow() }, 1500)
+        // تحديث واحد بعد آخر ضغطة، مش طلب لكل ضغطة (الرسيفر بخيط واحد)
+        if (name in chKeys) {
+            h.removeCallbacks(refreshLater)
+            h.postDelayed(refreshLater, 1500)
+        }
     }
 }

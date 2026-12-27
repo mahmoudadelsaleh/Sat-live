@@ -341,6 +341,13 @@ class MainActivity : AppCompatActivity() {
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     private val allReceiverName = "القناة الحالية في الرسيفر"
 
+    /**
+     * صفّ مثبّت فوق القائمة للقناة أو المحطة الشغالة في الرسيفر.
+     * مش جزء من التخزين ولا من الترقيم، ومش بيتحسب في أي عملية على القنوات.
+     */
+    private val PINNED_IDX = -777
+    @Volatile private var pinned: Channel? = null
+
     private lateinit var store: Store
     private lateinit var libVLC: LibVLC
     private lateinit var player: MediaPlayer
@@ -912,12 +919,30 @@ class MainActivity : AppCompatActivity() {
     private fun items(): List<Channel> {
         val radio = typeFilter == 1
         val base = if (radio) typeList(true) else listOf(Channel(0, allReceiverName)) + typeList(false)
-        return base.filter { c ->
+        val list = base.filter { c ->
             (filter.isBlank() || c.name.contains(filter, true) || numberOf(c).toString() == filter.trim()) &&
                 !(store.hideHeavy && c.idx != 0 && store.isHeavy(c.idx, rates)) &&
                 (!sameTpOnly || tvTp < 0 || c.idx == 0 || c.tp == tvTp) &&
                 catOk(c)
         }
+        val pin = pinnedFor(radio, list) ?: return list
+        return listOf(pin) + list
+    }
+
+    /**
+     * القناة الشغالة تتثبّت أول القائمة — بشرط إنها من نفس التبويب،
+     * وإنها مش موجودة في القائمة أصلًا (عشان ما تتكرّرش).
+     */
+    private fun pinnedFor(radio: Boolean, list: List<Channel>): Channel? {
+        val p = pinned ?: return null
+        if (p.name.isBlank()) return null
+        if (p.isRadio != radio) return null
+        val key = p.name.trim().lowercase().replace(Regex("\\s+"), " ")
+        val dup = list.any { c ->
+            c.idx != 0 && ((p.id >= 0 && c.id >= 0 && c.id == p.id) ||
+                c.name.trim().lowercase().replace(Regex("\\s+"), " ") == key)
+        }
+        return if (dup) null else p
     }
 
     private fun refreshList() {
@@ -1154,15 +1179,36 @@ class MainActivity : AppCompatActivity() {
         startStream(ch)
     }
 
-    /** يضبط الرسيفر على تلفزيون أو راديو قبل اختيار القناة، ويتذكّر الوضع الحالي. */
+    /**
+     * يضبط الرسيفر على تلفزيون أو راديو قبل اختيار القناة.
+     * الوضع بقى مقروء من رد الرسيفر نفسه (service في /json/channel/current) وبيتحدّث مع كل قراءة،
+     * فما بنضغطش tv_radio إلا لو الوضع مختلف فعلاً، وما بنستناش وقت ثابت:
+     * بنضغط ونتابع لحد ما الرسيفر يقول إنه اتغيّر (كان 600ms ثابتة بتتضاف لكل تغيير قناة).
+     */
+    /**
+     * الصفّ المثبّت: بث القناة الشغّالة من الرابط اللي من غير رقم (live/)،
+     * يعني اللي الرسيفر عارضه دلوقتي — ومن غير أي أمر تغيير قناة.
+     * لو المشاهدة لسه ما اتفتحتش، الضغط بيحدّث بيانات القناة وبس.
+     */
+    private fun playPinned() {
+        val p = pinned ?: return
+        if (!viewerOpened) {
+            refreshTvInfo()
+            toast("القناة الشغّالة: ${p.name}")
+            return
+        }
+        userPaused = false
+        stopped = false
+        // idx = 0 معناها رابط /live بدون رقم (نفس صفّ «القناة الحالية في الرسيفر»)
+        startStream(Channel(0, p.name, p.id, -1, p.tp, p.isRadio, 0))
+    }
+
     private fun ensureReceiverMode(api: ReceiverApi, radio: Boolean) {
         val want = if (radio) 1 else 0
-        val cur = store.rxMode
-        if (cur == want) return
-        if (cur < 0 && !radio) return   // الرسيفر يبدأ على التلفزيون عادةً، فلا نضغط بلا داعٍ
-        api.key("tv_radio")
-        try { Thread.sleep(600) } catch (e: Exception) { }
-        store.rxMode = want
+        val known = store.rxMode
+        if (known == want) return          // آخر قراءة من الرسيفر تقول الوضع مطابق
+        if (known < 0 && !radio) return    // مش معروف والتلفزيون هو الأصل، فلا نضغط بلا داعٍ
+        api.switchMode(if (radio) 2 else 1, null) { false }
     }
 
     private fun startStream(ch: Channel) {
@@ -1407,7 +1453,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun step(d: Int) {
-        val chs = items().filter { it.idx != 0 }.ifEmpty { store.channels }
+        val chs = items().filter { it.idx != 0 && it.idx != PINNED_IDX }.ifEmpty { store.channels }
         val i = chs.indexOfFirst { it.idx == current?.idx }
         val n = if (i < 0) 0 else (i + d + chs.size) % chs.size
         play(chs[n], true)
@@ -1563,9 +1609,30 @@ class MainActivity : AppCompatActivity() {
         if (cur == null) {
             tvName = ""
         } else {
+            // الرسيفر بيقول وضعه في service: 1 تلفزيون، 2 راديو — نحدّث معرفتنا بدل التخمين
+            if (cur.service == 2) store.rxMode = 1 else if (cur.service == 1) store.rxMode = 0
             val changed = tvTp != cur.tp
             tvTp = cur.tp
             tvName = cur.name.trim().replace(Regex("\\s+"), " ")
+            // القناة الشغالة على الرسيفر بتظهر مثبّتة أول القائمة (اسمها ومعرّفها وخدمتها)
+            val nm = cur.name.trim().replace(Regex("\\s+"), " ")
+            if (nm.isNotEmpty()) {
+                val key = nm.lowercase()
+                val isRadio = when {
+                    cur.service == 2 -> true
+                    cur.service == 1 -> false
+                    else -> store.channels.any { it.isRadio && it.name.trim().lowercase() == key }
+                }
+                val pin = Channel(PINNED_IDX, nm, cur.id, -1, cur.tp, isRadio, 0)
+                val old = pinned
+                if (old == null || old.name != pin.name || old.id != pin.id || old.isRadio != pin.isRadio || old.tp != pin.tp) {
+                    pinned = pin
+                    refreshList()
+                }
+            } else if (pinned != null) {
+                pinned = null
+                refreshList()
+            }
             if (changed) refreshList()
         }
         refreshHeader()
@@ -1700,25 +1767,44 @@ class MainActivity : AppCompatActivity() {
             val dbg = StringBuilder()
             val sats = HashMap<Int, String>()
             val progress = { n: Int -> if (dlg != null) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة…") } }
-            val tv = if (wantTv) try {
-                api.fetchChannels(progress, dbg, sats)
-            } catch (e: Exception) {
-                dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
-                emptyList<ApiChannel>()
-            } else emptyList()
-            // أسماء التلفزيون نمرّرها لطلب الراديو حتى نرفض أي رد هو قائمة التلفزيون نفسها
-            val tvNames = HashSet<String>()
-            if (wantTv) {
-                tvNames.addAll(api.normalizedNames(tv))
-            } else {
-                tvNames.addAll(store.channels.filter { !it.isRadio }.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() })
+            // ٠) نحفظ وضع الرسيفر وقناته قبل أي تبديل، ونرجّعهم مهما حصل
+            val saved = try { api.saveState() } catch (e: Exception) { null }
+            var tv: List<ApiChannel> = emptyList()
+            var radio: List<ApiChannel> = emptyList()
+            try {
+                // ١) التلفزيون: القائمة بتتبع وضع الرسيفر، فلازم يكون على التلفزيون الأول
+                if (wantTv) {
+                    api.switchMode(1, dbg)
+                    tv = try {
+                        api.fetchChannels(progress, dbg, sats)
+                    } catch (e: Exception) {
+                        dbg.append(e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
+                        emptyList<ApiChannel>()
+                    }
+                }
+                // أسماء التلفزيون نمرّرها لطلب الراديو حتى نرفض أي رد هو قائمة التلفزيون نفسها
+                val tvNames = HashSet<String>()
+                if (wantTv) {
+                    tvNames.addAll(api.normalizedNames(tv))
+                } else {
+                    tvNames.addAll(store.channels.filter { !it.isRadio }.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() })
+                }
+                // ٢) الراديو: مسار الوضع الأول — نحوّل للراديو ونقرأ، لأن ده المجرّب على جهازه
+                if (wantRadio) {
+                    api.switchMode(2, dbg)
+                    radio = try {
+                        fetchRadioList(api, progress, dbg, tvNames)
+                    } catch (e: Exception) {
+                        dbg.append("radio: " + e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
+                        emptyList<ApiChannel>()
+                    }
+                }
+            } finally {
+                // ٣) نرجّع وضع الرسيفر وقناته زي ما كانوا، حتى لو الجلب فشل أو اتلغى
+                try { api.restoreState(saved, dbg) } catch (e: Exception) {
+                    dbg.append("restore: " + e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
+                }
             }
-            val radio = if (wantRadio) try {
-                fetchRadioList(api, progress, dbg, tvNames)
-            } catch (e: Exception) {
-                dbg.append("radio: " + e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
-                emptyList<ApiChannel>()
-            } else emptyList()
             runOnUiThread {
                 if (dlg != null && dlg.isShowing) dlg.dismiss()
                 if ((wantTv && tv.isEmpty()) && (wantRadio && radio.isEmpty())) {
@@ -1780,14 +1866,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * قائمة الراديو على رسيفرات Availink: القائمة مفلترة بحقل service (1 = تلفزيون).
-     * الترتيب: service=2، ثم service=0 مع فصل العناصر بالخدمة، ثم تبديل وضع الرسيفر وقراءة القائمة.
-     * لو كل ده رجع قائمة التلفزيون، نرجّع فاضي (وفيه «تعلّم قائمة الراديو» بالمسح).
+     * قائمة الراديو على رسيفرات Availink: القائمة بتتبع وضع الرسيفر نفسه (service: 1 تلفزيون، 2 راديو)،
+     * مفيش معامل في الطلب بيغيّرها. الترتيب: وضع الراديو (المجرّب على جهازه)، ثم service=2،
+     * ثم service=0 مع فصل العناصر بالخدمة. لو كل ده رجع قائمة التلفزيون، نرجّع فاضي.
      */
     private fun fetchRadioList(
         api: ReceiverApi, progress: (Int) -> Unit, dbg: StringBuilder, tvNames: Set<String>
     ): List<ApiChannel> {
-        // ١) service=2 مباشرة
+        // ١) مسار الوضع (المجرّب على جهازه): الرسيفر بيتحوّل للراديو قبل النداء، والقائمة بتتبع الوضع
+        val mode = api.fetchList(null, progress, dbg)
+        if (mode.isNotEmpty() && !looksLikeTv(mode, tvNames)) {
+            dbg.append("الراديو من وضع الرسيفر: ${mode.size}\n")
+            return mode.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
+        }
+        dbg.append("وضع الراديو رجع ${mode.size} عنصر ومش راديو\n")
+
+        // ٢) service=2 مباشرة (احتياطي)
         val s2 = api.fetchList(2, progress, dbg)
         if (s2.isNotEmpty() && !looksLikeTv(s2, tvNames)) {
             dbg.append("الراديو من service=2: ${s2.size}\n")
@@ -1806,22 +1900,6 @@ class MainActivity : AppCompatActivity() {
             dbg.append("service=0 رجع ${s0.size} عنصر ومفيش فيهم راديو\n")
         }
 
-        // ٣) القائمة تتبع وضع الرسيفر: نحوّله للراديو ونقرأ، ولو ما لقيناش نرجّعه زي ما كان
-        val wasRadio = store.rxMode == 1
-        if (!wasRadio) {
-            api.key("tv_radio")
-            store.rxMode = 1
-            try { Thread.sleep(900) } catch (e: Exception) { }
-        }
-        val mode = api.fetchList(null, progress, dbg)
-        if (mode.isNotEmpty() && !looksLikeTv(mode, tvNames)) {
-            dbg.append("الراديو من وضع الرسيفر: ${mode.size}\n")
-            return mode.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
-        }
-        if (!wasRadio) {
-            api.key("tv_radio")
-            store.rxMode = 0
-        }
         dbg.append("كل محاولات الراديو رجعت قائمة التلفزيون أو فاضية\n")
         return emptyList()
     }
@@ -1859,16 +1937,12 @@ class MainActivity : AppCompatActivity() {
         dlg.show()
         thread {
             val dbg = StringBuilder()
-            val beforeMode = store.rxMode
-            val before = try { api.currentChannel() } catch (e: Exception) { null }
+            val saved = try { api.saveState() } catch (e: Exception) { null }
             val found = LinkedHashMap<Int, ApiChannel>()
             var total = 0
             try {
-                if (beforeMode != 1) {
-                    api.key("tv_radio")
-                    store.rxMode = 1
-                    Thread.sleep(900)
-                }
+                api.switchMode(2, dbg)
+                // الأرقام دي مجرد تلميح لآخر الرقم اللي نجرّبه، مش عدد نثق فيه
                 total = api.serviceCount(dbg) ?: api.listNum(dbg) ?: 0
                 if (total <= 0) total = 300
                 if (total > 900) total = 900
@@ -1890,17 +1964,10 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Exception) {
                 dbg.append("scan: " + (e.message ?: ""))
+            } finally {
+                // مهما حصل — حتى لو المسح اتوقف في النص — نرجّع وضع الرسيفر وقناته
+                try { api.restoreState(saved, dbg) } catch (e: Exception) { }
             }
-            try {
-                if (beforeMode != 1) {
-                    api.key("tv_radio")
-                    store.rxMode = 0
-                }
-                if (before != null) {
-                    val ch = store.channels.firstOrNull { it.id >= 0 && it.id == before.id }
-                    if (ch != null) api.sendChannelNumber(if (ch.num > 0) ch.num else ch.idx, store.okAfterDigits) { false }
-                }
-            } catch (e: Exception) { }
             runOnUiThread {
                 if (dlg.isShowing) dlg.dismiss()
                 if (found.isEmpty()) {
@@ -1936,7 +2003,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun scanAll() {
         if (scanning) return
-        val chs = items().filter { it.idx != 0 }
+        val chs = items().filter { it.idx != 0 && it.idx != PINNED_IDX }
         AlertDialog.Builder(this)
             .setTitle("فحص القنوات")
             .setMessage("هجرّب كل قناة حوالي ٥ ثوانٍ ويقيس معدل البث وانقطاعه، ويتوقف العرض أثناء الفحص (${chs.size} قناة ≈ ${chs.size * 6 / 60 + 1} دقيقة). القنوات الأعلى من الحد المحدد تتعلّم بتحذير ويزيد لها البفر تلقائياً.")
@@ -2088,7 +2155,7 @@ class MainActivity : AppCompatActivity() {
             videoBox.addView(it, FrameLayout.LayoutParams(MATCH, MATCH))
             overlayList = it
         }
-        ov.show(items(), if (typeFilter == 1) "📻 المحطات" else "📺 القنوات", current?.idx ?: -1)
+        ov.show(items().filter { it.idx != PINNED_IDX }, if (typeFilter == 1) "📻 المحطات" else "📺 القنوات", current?.idx ?: -1)
         ov.bringToFront()
         topBar.bringToFront()
     }
@@ -2283,10 +2350,21 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(h: VH, pos: Int) {
             val c = data[pos]
-            h.num.text = if (c.idx == 0) "●" else numberOf(c).toString()
-            val sameTp = tvTp >= 0 && c.tp == tvTp && c.idx != 0
+            val isPin = c.idx == PINNED_IDX
+            h.num.text = when {
+                isPin -> "📡"
+                c.idx == 0 -> "●"
+                else -> numberOf(c).toString()
+            }
+            val sameTp = !isPin && tvTp >= 0 && c.tp == tvTp && c.idx != 0
             h.name.text = (if (sameTp) "● " else "") + c.name
-            h.name.setTextColor(if (sameTp) Color.parseColor("#A5D6A7") else Color.WHITE)
+            h.name.setTextColor(
+                when {
+                    isPin -> Color.parseColor("#FFD54F")
+                    sameTp -> Color.parseColor("#A5D6A7")
+                    else -> Color.WHITE
+                }
+            )
             val r = rt[c.idx]
             if (r == null) {
                 h.rate.text = ""
@@ -2300,13 +2378,23 @@ class MainActivity : AppCompatActivity() {
                     h.rate.text = mb; h.rate.setTextColor(Color.parseColor("#66BB6A"))
                 }
             }
-            h.row.setBackgroundColor(if (c.idx == cur) Color.argb(51, 255, 152, 0) else Color.TRANSPARENT)
-            val m = if (c.idx == 0) 0 else favMask(c)
+            h.row.setBackgroundColor(
+                when {
+                    isPin -> Color.argb(56, 255, 179, 0)
+                    c.idx == cur -> Color.argb(51, 255, 152, 0)
+                    else -> Color.TRANSPARENT
+                }
+            )
+            val m = if (c.idx == 0 || isPin) 0 else favMask(c)
             val sb = StringBuilder()
             for (k in catIcons.indices) if (((m shr k) and 1) == 1) sb.append(catIcons[k])
-            h.tags.text = sb.toString()
-            h.row.setOnClickListener { play(c, true) }
-            h.row.setOnLongClickListener { if (c.idx != 0) editCats(c); true }
+            // مؤشر صغير إن دي القناة الشغالة دلوقتي على الرسيفر
+            h.tags.text = if (isPin) "● مباشر" else sb.toString()
+            h.tags.setTextColor(if (isPin) Color.parseColor("#EF5350") else Color.parseColor("#9E9E9E"))
+            h.row.setOnClickListener {
+                if (isPin) playPinned() else play(c, true)
+            }
+            h.row.setOnLongClickListener { if (c.idx != 0 && !isPin) editCats(c); true }
         }
     }
 }

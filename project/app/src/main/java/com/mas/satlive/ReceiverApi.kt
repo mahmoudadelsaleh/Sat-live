@@ -116,8 +116,94 @@ class ReceiverApi(private val store: Store) {
         val r = call("GET", "/json/channel/current")
         return try {
             val o = org.json.JSONObject(r.body).optJSONObject("channel_current") ?: return null
-            CurChannel(o.optInt("channel_id", -1), clean(o.optString("channel_name", "")), o.optInt("tp", -1))
+            CurChannel(
+                o.optInt("channel_id", -1), clean(o.optString("channel_name", "")),
+                o.optInt("tp", -1), o.optInt("service", -1)
+            )
         } catch (e: Exception) { null }
+    }
+
+    /**
+     * وضع الرسيفر: 1 تلفزيون، 2 راديو، -1 مش معروف.
+     * القائمة اللي بيرجّعها listrange بتتبع الوضع ده، مش معامل في الطلب.
+     */
+    fun modeService(): Int = currentChannel()?.service ?: -1
+
+    private fun rxModeOf(service: Int): Int = when (service) {
+        2 -> 1
+        1 -> 0
+        else -> -1
+    }
+
+    /**
+     * يبدّل وضع الرسيفر بضغطة tv_radio، وينتظر لحد ما /json/channel/current يقول الوضع الجديد.
+     * مش انتظار ثابت أعمى: بنرجع أول ما الرسيفر يأكّد التغيير.
+     * ولو الرسيفر مش بيقول وضعه، بنضغط مرة واحدة بس عشان ما نقلبش الوضع بالغلط.
+     */
+    fun switchMode(want: Int, dbg: StringBuilder? = null, stop: () -> Boolean = { false }): Boolean {
+        if (want != 1 && want != 2) return false
+        val before = currentChannel()
+        val svc = before?.service ?: -1
+        if (svc == want) {
+            store.rxMode = rxModeOf(want)
+            return true
+        }
+        if (svc == -1) {
+            if (stop()) return false
+            key("tv_radio")
+            try { Thread.sleep(900) } catch (e: Exception) { }
+            dbg?.append("الرسيفر مش بيقول وضعه (service) — ضغطت tv_radio مرة واحدة\n")
+            return false
+        }
+        for (attempt in 1..2) {
+            if (stop()) return false
+            key("tv_radio")
+            val end = System.currentTimeMillis() + 2500
+            while (System.currentTimeMillis() < end) {
+                if (stop()) return false
+                try { Thread.sleep(200) } catch (e: Exception) { }
+                val c = currentChannel()
+                if (c != null && c.service == want) {
+                    store.rxMode = rxModeOf(want)
+                    dbg?.append("الوضع بقى ${if (want == 2) "راديو" else "تلفزيون"} (محاولة $attempt)\n")
+                    return true
+                }
+            }
+            dbg?.append("محاولة $attempt لتبديل الوضع ما اتأكدتش\n")
+        }
+        return false
+    }
+
+    /** وضع الرسيفر وقناته قبل أي تبديل، عشان نرجّعهم بالظبط زي ما كانوا. */
+    data class RxState(val service: Int, val id: Int, val num: Int, val name: String)
+
+    fun saveState(): RxState? {
+        val c = currentChannel() ?: return null
+        val known = store.channels.firstOrNull { c.id >= 0 && it.id == c.id }
+        val num = known?.let { if (it.num > 0) it.num else it.idx } ?: -1
+        return RxState(c.service, c.id, num, c.name)
+    }
+
+    /** يرجّع الوضع والقناة اللي كانوا قبل الجلب — بيتنادى في finally مهما حصل. */
+    fun restoreState(st: RxState?, dbg: StringBuilder? = null) {
+        if (st == null) {
+            dbg?.append("مفيش حالة محفوظة نرجّعها\n")
+            return
+        }
+        if (st.service == 1 || st.service == 2) switchMode(st.service, dbg)
+        var num = st.num
+        if (num <= 0) {
+            num = store.channels.firstOrNull { st.id >= 0 && it.id == st.id }?.let { if (it.num > 0) it.num else it.idx } ?: -1
+        }
+        if (num <= 0 && st.name.isNotBlank()) {
+            num = store.channels.firstOrNull { norm(it.name) == norm(st.name) }?.let { if (it.num > 0) it.num else it.idx } ?: -1
+        }
+        if (num > 0) {
+            sendChannelNumber(num, store.okAfterDigits) { false }
+            dbg?.append("رجّعت القناة رقم $num\n")
+        } else {
+            dbg?.append("معرفتش رقم القناة اللي كانت شغالة، رجّعت الوضع بس\n")
+        }
     }
 
     /** عدد قنوات الخدمة الحالية: POST /api/channel/servicenum operate=getservice_num. */
@@ -215,13 +301,19 @@ class ReceiverApi(private val store: Store) {
         if (goodSwitch >= 0) order.add(goodSwitch)
         for (i in variants.indices) if (i != goodSwitch) order.add(i)
         val log = StringBuilder()
+        var tried = 0
         for (i in order) {
+            // بعد فشل أول شكلين نرجع لأرقام القنوات فورًا بدل ما نضيّع ثواني في أشكال مش مدعومة
+            if (tried >= 2 && goodSwitch < 0) break
+            tried++
             val (m, path) = variants[i]
             val r = call(m, path, params)
             log.append("$m $path -> ${r.code} ${r.body.take(80)}\n")
             if (r.code !in 200..299) continue
-            for (k in 0 until 2) {
-                try { Thread.sleep(600) } catch (e: Exception) { }
+            // نتابع التغيير بخطوات 200ms لحد ثانية، مش 600ms ثابتة مرتين
+            val end = System.currentTimeMillis() + 1000
+            while (System.currentTimeMillis() < end) {
+                try { Thread.sleep(200) } catch (e: Exception) { }
                 val cur = currentChannel()
                 if (cur != null && same(cur, ch)) {
                     goodSwitch = i
@@ -497,7 +589,7 @@ data class ApiChannel(
 )
 
 data class SwitchResult(val ok: Boolean, val log: String)
-data class CurChannel(val id: Int, val name: String, val tp: Int)
+data class CurChannel(val id: Int, val name: String, val tp: Int, val service: Int = -1)
 
 /**
  * الرسيفر يرسل أحياناً نصوصاً بترميز DVB عربي (ISO-8859-6) داخل JSON بترميز UTF-8،
