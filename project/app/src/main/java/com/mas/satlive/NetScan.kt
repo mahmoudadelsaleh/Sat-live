@@ -27,7 +27,7 @@ object NetScan {
     val PORTS: List<Pair<Int, String>> = listOf(
         80 to "HTTP",
         443 to "HTTPS",
-        554 to "RTSP",
+        554 to "RTSP (ومنه SAT>IP القياسي)",
         1234 to "بث/تحكم",
         1935 to "RTMP",
         3000 to "LG webOS",
@@ -54,8 +54,8 @@ object NetScan {
         9000 to "HTTP/تحكم",
         9090 to "webOS/تحكم",
         9197 to "LG تحكم",
-        9890 to "Sat2IP (Availink)",
-        9891 to "بث Sat2IP",
+        9890 to "Availink (واجهة JSON)",
+        9891 to "Availink (بث HTTP-TS)",
         20000 to "GX6605 تحكم",
         32400 to "Plex",
         49000 to "تحكم/ويب",
@@ -251,6 +251,45 @@ object NetScan {
             e.javaClass.simpleName + ": " + (e.message ?: "")
         } finally {
             try { s?.close() } catch (e: Exception) { }
+        }
+    }
+
+    /** علامات SAT>IP القياسي في وصف الجهاز (UPnP). */
+    val SATIP_MARKERS = listOf("X_SATIPCAP", "SAT>IP", "satip")
+
+    fun looksLikeSatIp(text: String): Boolean = SATIP_MARKERS.any { text.contains(it, true) }
+
+    /**
+     * SAT>IP القياسي مش HTTP-TS: تحكم RTSP بمعاملات الموالف (src/freq/pol/msys/sr/pids)
+     * والبث بيرجع RTP/UDP. هنا بنجرّب DESCRIBE بطلب SAT>IP ونشوف هل بيرد 200 بـSDP.
+     */
+    fun satipDescribe(ip: String, port: Int = 554): String {
+        val query = "/?src=1&freq=12545&pol=h&ro=0.35&msys=dvbs2&mtype=8psk&plts=off&sr=27500&fec=34&pids=0"
+        var sock: Socket? = null
+        return try {
+            val s = Socket()
+            sock = s
+            s.connect(InetSocketAddress(ip, port), 2000)
+            s.soTimeout = 2500
+            val url = "rtsp://$ip:$port$query"
+            val req = "DESCRIBE $url RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: SatLiveMas/1.4.12\r\nAccept: application/sdp\r\n\r\n"
+            s.getOutputStream().apply { write(req.toByteArray()); flush() }
+            val buf = ByteArray(4096)
+            val n = try { s.getInputStream().read(buf) } catch (e: Exception) { -1 }
+            if (n <= 0) "لا يوجد رد"
+            else {
+                val txt = String(buf, 0, n, Charsets.ISO_8859_1)
+                val first = txt.lineSequence().firstOrNull()?.trim() ?: ""
+                val hasSdp = txt.contains("m=video") || txt.contains("a=control")
+                buildString {
+                    append(if (first.isBlank()) "رد غير مفهوم" else first.removePrefix("RTSP/1.0 ").trim())
+                    if (hasSdp) append(" • SDP موجود")
+                }
+            }
+        } catch (e: Exception) {
+            e.javaClass.simpleName + ": " + (e.message ?: "")
+        } finally {
+            try { sock?.close() } catch (e: Exception) { }
         }
     }
 

@@ -48,6 +48,8 @@ class ScanActivity : AppCompatActivity() {
     private var busy = false
     @Volatile private var stopFlag = false
     private var protoDone = false
+    private var satipOk = false
+    private var satipHint = false
 
     private val stepNames = arrayOf("الأجهزة", "المنافذ", "البروتوكولات", "الريموت", "الخلاصة")
 
@@ -457,6 +459,11 @@ class ScanActivity : AppCompatActivity() {
                         add((if (r.contains("200")) "✅ " else "❌ ") + "RTSP $path — $r")
                         pause(150)
                     }
+                    // SAT>IP القياسي: RTSP بمعاملات الموالف، والبث RTP — مش HTTP-TS
+                    status("🛰 فحص SAT>IP القياسي…")
+                    val sp = NetScan.satipDescribe(chosen, port)
+                    satipOk = sp.contains("200") && sp.contains("SDP")
+                    add((if (satipOk) "✅ SAT>IP قياسي: " else "❌ مش SAT>IP قياسي: ") + sp)
                 } else if (port == 1935) {
                     val ok = NetScan.rtmp(chosen, 1935)
                     add(if (ok) "✅ RTMP شغال (مصافحة سليمة)" else "❌ منفذ مفتوح لكن مصافحة RTMP فشلت")
@@ -469,6 +476,10 @@ class ScanActivity : AppCompatActivity() {
                         if (o.status in 200..299 && o.body.isNotBlank() && o.kind != "TS") {
                             ident = "$path → ${o.status} • ${o.kind} • ${o.body.take(70)}"
                             add("✅ تعريف: $ident")
+                            if (NetScan.looksLikeSatIp(o.body)) {
+                                satipHint = true
+                                add("🛰 وصف الجهاز فيه علامة SAT>IP (X_SATIPCAP) — يستاهل فحص منفذ 554")
+                            }
                             break
                         }
                         pause(150)
@@ -586,7 +597,8 @@ class ScanActivity : AppCompatActivity() {
     private fun detectFamily(): String {
         val p = ports.map { it.first }
         return when {
-            p.contains(9890) || ident.contains("availink", true) -> "Availink / Sat2IP (مثل رسيفرك)"
+            satipOk -> "SAT>IP قياسي (RTSP + RTP)"
+            p.contains(9890) || ident.contains("availink", true) -> "Availink Sat2IP (HTTP-TS + واجهة JSON) — مش SAT>IP قياسي"
             ident.contains("enigma", true) || ident.contains("dreambox", true) -> "Enigma2"
             p.contains(20000) -> "GX6605 أو معالج مشابه"
             p.contains(6466) || p.contains(6467) || p.contains(8009) -> "Android TV / Google TV"
@@ -595,6 +607,7 @@ class ScanActivity : AppCompatActivity() {
             p.contains(3000) || p.contains(3001) || p.contains(9197) -> "LG webOS"
             p.contains(8060) -> "Roku"
             p.contains(7000) || p.contains(7001) -> "Apple TV / AirPlay"
+            streamUrl.isNotBlank() -> "DVB→IPTV (بث HTTP-TS على مسار خاص بالجهاز)"
             else -> "غير معروف"
         }
     }
@@ -603,6 +616,16 @@ class ScanActivity : AppCompatActivity() {
         val p = ports.map { it.first }
         val out = ArrayList<String>()
         when {
+            family.startsWith("SAT>IP") -> {
+                out.add("SAT>IP القياسي: تحكم RTSP على 554 بمعاملات الموالف (src، freq، pol، msys، sr، pids)، والبث RTP/UDP.")
+                out.add("الريموت مش جزء من المعيار — الأجهزة دي عادةً لسه عندها واجهة ويب أو تطبيق الشركة للتحكم.")
+                out.add("التطبيق بيفحص ويثبت وجود SAT>IP، بس مش بيبني رابط بث منه (محتاج ضبط الموالف وRTP).")
+            }
+            family.startsWith("DVB→IPTV") -> {
+                out.add("ده مش معيار: جهاز بيحوّل DVB لـIPTV بمسار HTTP-TS خاص بصانعه (زي /live أو /1.ts).")
+                out.add("الرابط اللي اتأكد هو اللي فوق؛ أي قناة تانية غالبًا نفس المسار برقم مختلف.")
+                out.add("الريموت بيفضل واجهة الشركة أو HTTP خاص — ما اتأكدش هنا.")
+            }
             family.startsWith("Availink") -> {
                 out.add("الريموت: HTTP — GET/POST /api/ir/<اسم الزر> (up, down, enter, channel_up…).")
                 out.add("الدخول: POST /api/login بحقلي UserName وPassword ← كوكي جلسة.")
@@ -666,6 +689,14 @@ class ScanActivity : AppCompatActivity() {
                 else -> "ما اتحددش"
             }
         )
+        out.add(
+            "تصنيف البروتوكول: " + when {
+                satipOk -> "SAT>IP قياسي (RTSP + RTP) — اتأكد برد SDP على طلب SAT>IP"
+                family.startsWith("Availink") -> "Availink Sat2IP — HTTP-TS + واجهة JSON، وده مش SAT>IP القياسي"
+                streamUrl.isNotBlank() -> "DVB→IPTV — بث HTTP-TS على مسار خاص بالجهاز (مش SAT>IP)"
+                else -> "ما اتحددش"
+            }
+        )
         out.add("لسه مش معروف: بث UDP/RTP الخام، وأي ريموت محتاج اقتران أو كود على الشاشة.")
         return out
     }
@@ -706,6 +737,8 @@ class ScanActivity : AppCompatActivity() {
         appendLine("البث المكتشف: " + streamUrl.ifBlank { "لا شيء" })
         appendLine("نتائج البروتوكولات:")
         for (f in findings) appendLine("  - $f")
+        appendLine("SAT>IP قياسي: " + if (satipOk) "اتأكد (رد SDP على طلب RTSP بمعاملات الموالف)" else "ما اتأكدش")
+        appendLine("ملاحظة: SAT>IP القياسي = RTSP + RTP. DVB→IPTV = بث HTTP-TS على مسار خاص بالجهاز. Availink = HTTP-TS + واجهة JSON. التلاتة مختلفين.")
         appendLine("ملاحظة: بث UDP/RTP الخام مش ممكن التأكد منه بطلب HTTP.")
     }
 
