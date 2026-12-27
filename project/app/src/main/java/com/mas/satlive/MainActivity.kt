@@ -159,6 +159,16 @@ class Store(ctx: Context) {
         get() = p.getBoolean("pipauto", true)
         set(v) { p.edit().putBoolean("pipauto", v).apply() }
 
+    /** شارة الراديو العائمة فوق شاشة الراديو — بتتطفي من الإعدادات. */
+    var radioBadge: Boolean
+        get() = p.getBoolean("radiobadge", true)
+        set(v) { p.edit().putBoolean("radiobadge", v).apply() }
+
+    /** ركن الشارة: 0 أعلى يمين، 1 أعلى يسار، 2 أسفل يمين، 3 أسفل يسار. */
+    var badgeCorner: Int
+        get() = i("badgecorner", 3)
+        set(v) { pi("badgecorner", v) }
+
     fun tpInfo(tp: Int): TpInfo? {
         for (ln in s("tpinfo", "").lines()) {
             val a = ln.split("|")
@@ -393,6 +403,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnShot: TextView
     private lateinit var btnPip: TextView
     private lateinit var radioStage: RadioStage
+    private lateinit var pipCard: RadioPipCard
+    private lateinit var radioBadge: RadioBadge
     private var overlayList: ChannelOverlay? = null
     private var pipMode = false
     private var pendingCapture = 0
@@ -517,6 +529,16 @@ class MainActivity : AppCompatActivity() {
         videoBox.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
         radioStage = RadioStage(this).apply { visibility = View.GONE }
         videoBox.addView(radioStage, FrameLayout.LayoutParams(MATCH, MATCH))
+        // كارت الراديو في صورة داخل صورة: بيغطي النافذة بدل آخر صورة تلفزيون مجمّدة
+        pipCard = RadioPipCard(this).apply { visibility = View.GONE }
+        videoBox.addView(pipCard, FrameLayout.LayoutParams(MATCH, MATCH))
+        // شارة عائمة صغيرة: بتتبدّل بين الصورة وكلمة «راديو» + اسم المحطة ورقمها
+        radioBadge = RadioBadge(this).apply {
+            visibility = View.GONE
+            alpha = 0.82f
+            onCorner = { c -> store.badgeCorner = c }
+        }
+        videoBox.addView(radioBadge, FrameLayout.LayoutParams(WRAP, WRAP))
         nowPlaying = TextView(this).apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#99000000"))
@@ -811,6 +833,7 @@ class MainActivity : AppCompatActivity() {
         started = true
         player.attachViews(vlcLayout, null, false, false)
         applyScale()
+        if (::radioStage.isInitialized) radioStage.setActive(true)
         if (!scanning) current?.let { play(it) }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else checkReceiverOnStart()
@@ -821,10 +844,15 @@ class MainActivity : AppCompatActivity() {
         started = false
         stopPlayback()
         player.detachViews()
+        // مفيش حركة ولا مؤقّتات في الخلفية
+        if (::radioStage.isInitialized) radioStage.setActive(false)
+        if (::radioBadge.isInitialized) radioBadge.setActive(false)
+        if (::pipCard.isInitialized) pipCard.setActive(false)
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::radioBadge.isInitialized) radioBadge.release()
         ScreenCaptureService.listener = null
         if (isFinishing) ReceiverApi.logoutShared()
         player.release()
@@ -1218,6 +1246,8 @@ class MainActivity : AppCompatActivity() {
         current = ch
         store.lastIdx = ch.idx
         stopped = false
+        // سطح الفيديو لازم يكون ظاهر قبل بدء التشغيل، وإلا أول إطار ممكن يضيع بعد الراديو
+        vlcLayout.visibility = if (ch.isRadio) View.GONE else View.VISIBLE
         nowPlaying.text = ch.name
         playName = ch.name.trim()
         refreshHeader()
@@ -1684,6 +1714,8 @@ class MainActivity : AppCompatActivity() {
         ll.addView(cbSw)
         val cbClk = CheckBox(this).apply { text = "تحسين مزامنة الساعة (يساعد أحياناً في التقطيع)"; isChecked = store.clockFix }
         ll.addView(cbClk)
+        val cbBadge = CheckBox(this).apply { text = "شارة الراديو العائمة فوق شاشة المحطة"; isChecked = store.radioBadge }
+        ll.addView(cbBadge)
         ll.addView(MaterialButton(this).apply {
             text = "بحث تلقائي عن الرسيفر"
             setOnClickListener { settingsDialog?.dismiss(); toast("جارٍ البحث…"); autoDiscover(false) }
@@ -1729,10 +1761,12 @@ class MainActivity : AppCompatActivity() {
                 store.okAfterDigits = cbOk.isChecked
                 store.swDecode = cbSw.isChecked
                 store.clockFix = cbClk.isChecked
+                store.radioBadge = cbBadge.isChecked
                 ReceiverApi.reset()
                 loginErrorShown = false
                 updateToggleLabels()
                 refreshList()
+                updateRadioStage()
                 current?.let { play(it) }
             }
             .setNegativeButton("إلغاء", null)
@@ -2082,22 +2116,60 @@ class MainActivity : AppCompatActivity() {
         updateRadioStage()
     }
 
+    /**
+     * كل حاجة بتخص وضع الراديو: كارت الراديو، الفيديو المخفي، الشارة العائمة، وكارت صورة داخل صورة.
+     * الفيديو بيتشال خالص في وضع الراديو عشان ما تفضلش آخر صورة تلفزيون مجمّدة ورا الكارت.
+     */
     private fun updateRadioStage() {
-        if (!::radioStage.isInitialized) return
+        if (!::radioStage.isInitialized || !::pipCard.isInitialized || !::radioBadge.isInitialized) return
         val ch = current
         // تظهر شاشة الراديو حين تكون المحطة المشغّلة راديو، أو حين تكون قائمة الراديو مفتوحة ولا شيء يعمل
         val radioNow = (ch != null && ch.idx != 0 && ch.isRadio) || (typeFilter == 1 && stopped)
+        val playing = ch != null && ch.isRadio && !stopped
+        val name = ch?.name?.trim().orEmpty()
+        val title = if (name.isEmpty()) "اختر محطة راديو" else name
+        val sub = if (ch != null && ch.idx != 0) "محطة رقم ${numberOf(ch)}" else "بث راديو مباشر"
+
+        vlcLayout.visibility = if (radioNow) View.GONE else View.VISIBLE
+
+        if (pipMode) {
+            radioStage.visibility = View.GONE
+            radioBadge.visibility = View.GONE
+            radioBadge.setActive(false)
+            pipCard.visibility = if (radioNow) View.VISIBLE else View.GONE
+            if (radioNow) {
+                pipCard.bind(title, sub)
+                pipCard.setPlaying(playing)
+                pipCard.setActive(true)
+                pipCard.setVolume(store.volEst)
+            } else {
+                pipCard.setActive(false)
+            }
+            return
+        }
+
+        pipCard.visibility = View.GONE
+        pipCard.setActive(false)
         if (!radioNow) {
             radioStage.visibility = View.GONE
+            radioBadge.visibility = View.GONE
+            radioBadge.setActive(false)
             return
         }
         radioStage.visibility = View.VISIBLE
-        val name = ch?.name?.trim().orEmpty()
-        radioStage.bind(
-            if (name.isEmpty()) "اختر محطة راديو" else name,
-            if (ch != null && ch.idx != 0) "محطة رقم ${numberOf(ch)}" else "بث راديو مباشر"
-        )
-        radioStage.setPlaying(!stopped)
+        radioStage.bind(title, sub)
+        radioStage.setPlaying(playing)
+        radioStage.setVolume(store.volEst)
+        val showBadge = store.radioBadge
+        radioBadge.visibility = if (showBadge) View.VISIBLE else View.GONE
+        if (showBadge) {
+            radioBadge.bind(title, sub)
+            radioBadge.setPlaying(playing)
+            radioBadge.setActive(true)
+            radioBadge.applyCorner(store.badgeCorner)
+        } else {
+            radioBadge.setActive(false)
+        }
     }
 
     private fun confirmDelete(radio: Boolean) {
@@ -2274,10 +2346,11 @@ class MainActivity : AppCompatActivity() {
             btnNextOv.visibility = View.GONE
             hintView?.visibility = View.GONE
             lockOverlay?.visibility = View.GONE
-            radioStage.visibility = View.GONE
             hideChannelOverlay()
             overlayList?.visibility = View.GONE
             (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = MATCH; videoBox.layoutParams = it }
+            // في وضع الراديو بيظهر كارت المحطة بدل آخر صورة تلفزيون
+            updateRadioStage()
         } else {
             topBar.visibility = View.VISIBLE
             btnAspect.visibility = View.VISIBLE
