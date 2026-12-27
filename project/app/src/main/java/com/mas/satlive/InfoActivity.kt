@@ -38,6 +38,28 @@ class InfoActivity : AppCompatActivity() {
             col.addView(TextView(this).apply {
                 text = brandSpannable(); textSize = 30f; gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(MATCH, WRAP))
+            // صورة المطوّر: نفس صورة DevInfo (res/drawable/dev_photo). لو اتغيّرت بتتغيّر هنا وفي كارت الراديو.
+            val photoBox = android.widget.FrameLayout(this)
+            val ph = RadioArt.circlePhoto(this)
+            if (ph != null) {
+                photoBox.addView(android.widget.ImageView(this).apply {
+                    scaleType = android.widget.ImageView.ScaleType.CENTER_CROP
+                    setImageBitmap(ph)
+                }, android.widget.FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER))
+            } else {
+                photoBox.addView(TextView(this).apply {
+                    text = "مكان صورتك"
+                    setTextColor(Color.parseColor("#B0BEC5"))
+                    textSize = 11f
+                    gravity = Gravity.CENTER
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        shape = android.graphics.drawable.GradientDrawable.OVAL
+                        setColor(Color.parseColor("#1A1A2E"))
+                        setStroke(dp(1), Color.parseColor("#55587A"))
+                    }
+                }, android.widget.FrameLayout.LayoutParams(dp(92), dp(92), Gravity.CENTER))
+            }
+            col.addView(photoBox, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
             val ver = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (e: Exception) { "1.3" }
             col.addView(TextView(this).apply {
                 text = "الإصدار $ver"; textSize = 13f; setTextColor(Color.LTGRAY); gravity = Gravity.CENTER
@@ -46,7 +68,7 @@ class InfoActivity : AppCompatActivity() {
             head("ما هو؟")
             para("تطبيق لمشاهدة قنوات رسيفرات الأقمار الصناعية التي تبث على الشبكة (SAT>IP / منصة Availink) والتحكم بها من الهاتف عبر الواي فاي.")
             head("المزايا")
-            para("• ريموت كامل على شكل الريموت الأصلي، بسبعة ألوان، يظهر كاملاً بلا تمرير\n• لوحة معلومات القناة الحالية: الاسم والرقم والتردد والقمر والشعار\n• جلب القنوات تلقائياً من الرسيفر بنفس ترتيبه\n• مشاهدة القنوات على الهاتف بمشغّل قوي، وتغيير قناة التلفاز من الهاتف\n• تمييز القنوات الواقعة على نفس تردد قناة التلفاز\n• مقياس لضبط الطبق بالصفير\n• تثبيت العرض أفقياً بكامل الشاشة أو رأسياً أعلى الشاشة\n• مشاركة الصور والفيديو إلى أجهزة DLNA\n• اكتشاف تلقائي لآيبي الرسيفر")
+            para("• ريموت كامل على شكل الريموت الأصلي، بسبعة ألوان، يظهر كاملاً بلا تمرير\n• لوحة معلومات القناة الحالية: الاسم والرقم والتردد والقمر والشعار\n• جلب القنوات تلقائياً من الرسيفر بنفس ترتيبه\n• مشاهدة القنوات على الهاتف بمشغّل قوي، وتغيير قناة التلفاز من الهاتف\n• تمييز القنوات الواقعة على نفس تردد قناة التلفاز\n• مقياس لضبط الطبق بالصفير\n• تثبيت العرض أفقياً بكامل الشاشة أو رأسياً أعلى الشاشة\n• مشاركة الصور والفيديو إلى أجهزة DLNA\n• اكتشاف تلقائي لآيبي الرسيفر\n• مسح شبكة على مراحل: أجهزة ← IP ← منافذ ← بروتوكولات ← ريموت، مع مشاركة التقرير لأي تطبيق ذكاء اصطناعي")
             head("الخصوصية")
             para("التطبيق لا يجمع بيانات ولا يحتوي إعلانات، ويتصل فقط بالرسيفر وأجهزة شبكتك المحلية.")
             head("تنبيه")

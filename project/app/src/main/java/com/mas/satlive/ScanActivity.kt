@@ -1,5 +1,8 @@
 package com.mas.satlive
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -7,18 +10,20 @@ import android.os.Bundle
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import java.util.Collections
 
 /**
- * مسح الشبكة على مراحل:
- * ١) أجهزة (IP hosts) ← ٢) اختيار جهاز ← ٣) منافذ ← ٤) بروتوكولات البث والإرسال/الاستقبال ← ٥) الريموت والخلاصة.
- * معمّم على أي رسيفر من أي معالج، رسيفرات أندرويد، أندرويد مدمج في الشاشة، Google TV، وأي شاشة ذكية.
+ * مسح الشبكة على مراحل، بكل مرحلة واقفة لوحدها:
+ * ١) فحص الأجهزة → يقف ويختار IP.
+ * ٢) فحص المنافذ → يقف ويختار منفذ.
+ * ٣) البروتوكولات (تلقائي أو يدوي) → يشوف المسارات والإرسال والاستجابة ويقف.
+ * ٤) الريموت → يقف.
+ * ٥) الخلاصة بلغة واضحة + مشاركة التقرير لأي تطبيق ذكاء اصطناعي.
  */
 class ScanActivity : AppCompatActivity() {
 
@@ -27,13 +32,14 @@ class ScanActivity : AppCompatActivity() {
     private lateinit var body: LinearLayout
     private lateinit var stepsBar: LinearLayout
     private lateinit var statusText: TextView
+    private lateinit var manualField: EditText
     private lateinit var btnMain: TextView
     private lateinit var btnBack: TextView
 
-    private lateinit var manualField: android.widget.EditText
     private val hosts = LinkedHashMap<String, FoundDevice>()
     private var chosen = ""
     private val ports = ArrayList<Pair<Int, String>>()
+    private var selectedPort = -1
     private val findings = ArrayList<String>()
     private var streamUrl = ""
     private var ident = ""
@@ -41,9 +47,9 @@ class ScanActivity : AppCompatActivity() {
     private var step = 0
     private var busy = false
     @Volatile private var stopFlag = false
-    private val report = StringBuilder()
+    private var protoDone = false
 
-    private val stepNames = arrayOf("الأجهزة", "الجهاز", "المنافذ", "البروتوكولات", "الريموت", "الخلاصة")
+    private val stepNames = arrayOf("الأجهزة", "المنافذ", "البروتوكولات", "الريموت", "الخلاصة")
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
@@ -58,7 +64,7 @@ class ScanActivity : AppCompatActivity() {
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(6))
+            setPadding(dp(12), dp(10), dp(12), dp(4))
         }
         head.addView(TextView(this).apply {
             text = "مسح الشبكة على مراحل"
@@ -75,19 +81,13 @@ class ScanActivity : AppCompatActivity() {
         })
         root.addView(head)
 
-        stepsBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), 0, dp(8), dp(6))
-        }
-        root.addView(stepsBar)
-
-        // المسار اليدوي: أول حاجة على الشاشة — اكتب IP أو IP:port وادخل على طول
+        // المسار اليدوي ثابت فوق: IP أو IP:port
         val manualCard = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(4), dp(12), dp(6))
+            setPadding(dp(12), 0, dp(12), dp(4))
         }
         manualCard.addView(TextView(this).apply {
-            text = "✏️ أو اظبط العنوان يدويًا: اكتب IP أو IP:port (مثال 192.168.1.88:9890)"
+            text = "✏️ عنوان يدوي: اكتب IP أو IP:port (مثال 192.168.1.88:9890)"
             setTextColor(Color.parseColor("#90CAF9"))
             textSize = 11f
         })
@@ -96,7 +96,7 @@ class ScanActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(3), 0, 0)
         }
-        manualField = android.widget.EditText(this).apply {
+        manualField = EditText(this).apply {
             hint = "192.168.1.88 أو 192.168.1.88:9890"
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#78909C"))
@@ -111,11 +111,14 @@ class ScanActivity : AppCompatActivity() {
         manualCard.addView(manualRow)
         root.addView(manualCard)
 
+        stepsBar = LinearLayout(this).apply { setPadding(dp(8), dp(4), dp(8), dp(4)) }
+        root.addView(stepsBar)
+
         statusText = TextView(this).apply {
-            text = "اختار: اكتب عنوان يدوي فوق، أو اكتشف الأجهزة على الشبكة."
+            text = "ابدأ بفحص الأجهزة، أو اكتب عنوان يدوي فوق."
             setTextColor(Color.parseColor("#FFCC80"))
             textSize = 11.5f
-            setPadding(dp(12), 0, dp(12), dp(6))
+            setPadding(dp(12), 0, dp(12), dp(4))
         }
         root.addView(statusText)
 
@@ -129,12 +132,12 @@ class ScanActivity : AppCompatActivity() {
 
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(8), dp(6), dp(8), dp(10))
+            setPadding(dp(8), dp(4), dp(8), dp(10))
         }
         btnBack = button("↩ السابق", "#78909C") { if (step > 0) { step--; render() } }
-        btnMain = button("▶ ابدأ الاكتشاف", "#66BB6A") { mainAction() }
+        btnMain = button("▶ ابدأ", "#66BB6A") { mainAction() }
         bar.addView(btnBack, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(3), 0, dp(3), 0) })
-        bar.addView(btnMain, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f).apply { setMargins(dp(3), 0, dp(3), 0) })
+        bar.addView(btnMain, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.7f).apply { setMargins(dp(3), 0, dp(3), 0) })
         root.addView(bar)
 
         setContentView(root)
@@ -146,7 +149,7 @@ class ScanActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
-    // ───── الواجهة ─────
+    // ───── عناصر الواجهة ─────
 
     private fun button(text: String, colorHex: String, onClick: () -> Unit): TextView = TextView(this).apply {
         this.text = text
@@ -167,13 +170,25 @@ class ScanActivity : AppCompatActivity() {
             setTextColor(color)
             textSize = size
             typeface = Typeface.MONOSPACE
-            setPadding(dp(10), dp(6), dp(10), dp(6))
+            setPadding(dp(10), dp(7), dp(10), dp(7))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#1A1A2E"))
                 cornerRadius = dp(10).toFloat()
             }
             if (click != null) setOnClickListener { if (!busy) click() else toast("فيه فحص شغّال، استنى") }
         }
+
+    private fun nextRow(text: String, onClick: () -> Unit) {
+        body.addView(space())
+        body.addView(row(text, Color.parseColor("#0F0E2A"), 13f, onClick).apply {
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#A5D6A7"))
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(10), dp(12), dp(10), dp(12))
+            gravity = Gravity.CENTER
+        })
+    }
 
     private fun section(title: String) {
         body.addView(TextView(this).apply {
@@ -184,6 +199,14 @@ class ScanActivity : AppCompatActivity() {
             setPadding(dp(4), dp(10), dp(4), dp(4))
         })
     }
+
+    private fun space() = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6)) }
+
+    private fun status(t: String) {
+        runOnUiThread { statusText.text = t }
+    }
+
+    // ───── العرض حسب المرحلة ─────
 
     private fun render() {
         stepsBar.removeAllViews()
@@ -201,23 +224,20 @@ class ScanActivity : AppCompatActivity() {
                 }
             }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(1), 0, dp(1), 0) })
         }
-
         body.removeAllViews()
         btnMain.text = when (step) {
-            0 -> "▶ ابدأ الاكتشاف"
-            1 -> "🔌 فحص المنافذ"
-            2 -> "🎛 فحص البروتوكولات"
+            0 -> "🔎 فحص الأجهزة (IP)"
+            1 -> if (chosen.isBlank()) "اختار IP الأول" else "🔌 فحص منافذ $chosen"
+            2 -> if (selectedPort <= 0) "اختار منفذ الأول" else "🤖 فحص تلقائي على $selectedPort"
             3 -> "📡 فحص الريموت"
-            4 -> "📋 الخلاصة"
             else -> "تم"
         }
         btnBack.visibility = if (step == 0) View.INVISIBLE else View.VISIBLE
         when (step) {
             0 -> renderHosts()
-            1 -> renderChosen()
-            2 -> renderPorts()
-            3 -> renderProtocols()
-            4 -> renderRemote()
+            1 -> renderPorts()
+            2 -> renderProtocols()
+            3 -> renderRemote()
             else -> renderSummary()
         }
     }
@@ -225,10 +245,9 @@ class ScanActivity : AppCompatActivity() {
     private fun mainAction() {
         when (step) {
             0 -> discover()
-            1 -> { step = 2; render(); scanPortsNow() }
-            2 -> { step = 3; render(); runProtocols() }
-            3 -> { step = 4; render(); detectRemote() }
-            4 -> { step = 5; render() }
+            1 -> if (chosen.isBlank()) toast("اختار IP من القائمة") else scanPortsNow()
+            2 -> if (selectedPort <= 0) toast("اختار منفذ من القائمة") else runAuto()
+            3 -> detectRemote()
             else -> finish()
         }
     }
@@ -236,59 +255,66 @@ class ScanActivity : AppCompatActivity() {
     // ───── ١) الأجهزة ─────
 
     private fun renderHosts() {
-        section("١) أجهزة الشبكة (${hosts.size})")
+        section("١) الأجهزة اللي على الشبكة (${hosts.size})")
         if (hosts.isEmpty()) {
-            body.addView(row("لسه ما اكتشفناش حاجة. اضغط «ابدأ الاكتشاف» تحت.\nالاكتشاف: SSDP + mDNS + فحص سريع للشبكة المحلية."))
+            body.addView(row("لسه ما فيش أجهزة. اضغط «فحص الأجهزة» تحت، أو اكتب عنوان يدوي فوق.\nالفحص: SSDP + mDNS + فحص سريع للشبكة على منافذ الرسيفرات والشاشات."))
             return
         }
         for ((ip, d) in hosts) {
+            val sel = ip == chosen
             val extra = buildString {
                 if (d.name.isNotBlank()) append(d.name)
                 if (d.hint.isNotBlank()) append(" • ").append(d.hint)
                 append(" • ").append(d.via)
             }
-            body.addView(row("📶 $ip\n$extra", Color.WHITE, 12f) { chooseHost(ip) })
+            body.addView(row((if (sel) "✅ " else "📶 ") + "$ip\n$extra",
+                if (sel) Color.parseColor("#A5D6A7") else Color.WHITE, 12f) { chooseHost(ip) })
             body.addView(space())
         }
-        body.addView(row("اضغط على أي IP تختاره، وبعدها نفحص منافذه."))
+        if (chosen.isNotBlank()) nextRow("التالي: اختار IP $chosen → فحص المنافذ") { step = 1; render() }
+        else body.addView(row("اضغط على IP تختاره، وبعدها «التالي»."))
     }
-
-    private fun space() = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, dp(6)) }
 
     private fun discover() {
         if (busy) return
         busy = true
         stopFlag = false
         hosts.clear()
+        chosen = ""
         render()
         status("🔎 بندوّر على أجهزة: SSDP و mDNS وبعدها فحص الشبكة…")
         Thread {
             try {
                 NetDiscover.search(this, { d ->
                     val cur = hosts[d.host]
-                    if (cur == null) {
-                        hosts[d.host] = d
-                    } else if (cur.port == 0 && d.port != 0) {
-                        hosts[d.host] = d
-                    }
+                    if (cur == null || (cur.port == 0 && d.port != 0)) hosts[d.host] = d
                     runOnUiThread { render() }
                 }, {
                     runOnUiThread {
                         busy = false
-                        status(if (hosts.isEmpty()) "ما لقيناش أجهزة. تأكد إن الموبايل على نفس شبكة الجهاز." else "لقينا ${hosts.size} جهاز. اختار واحد.")
+                        status(if (hosts.isEmpty()) "ما لقيناش أجهزة. جرّب العنوان اليدوي فوق." else "الفحص وقف. اختار IP من ${hosts.size} جهاز.")
                         render()
                     }
                 })
             } catch (e: Exception) {
-                runOnUiThread { busy = false; status("خطأ في الاكتشاف: ${e.message}"); render() }
+                runOnUiThread { busy = false; status("خطأ في الفحص: ${e.message}"); render() }
             }
         }.start()
     }
 
-    /**
-     * مسار يدوي: IP أو IP:port → على طول مرحلة المنافذ (أو البروتوكولات لو المنفذ مكتوب)،
-     * من غير اكتشاف ومن غير خطوة اختيار الجهاز.
-     */
+    private fun chooseHost(ip: String) {
+        chosen = ip
+        ports.clear()
+        selectedPort = -1
+        findings.clear()
+        streamUrl = ""
+        ident = ""
+        family = ""
+        protoDone = false
+        render()
+    }
+
+    /** عنوان يدوي: IP → مرحلة المنافذ، IP:port → على طول البروتوكولات على المنفذ ده. */
     private fun startManual(raw: String) {
         val s = raw.trim().replace("http://", "").replace("https://", "").trimEnd('/')
         val m = Regex("^(\\d{1,3}(?:\\.\\d{1,3}){3})(?::(\\d{1,5}))?$").find(s)
@@ -305,54 +331,41 @@ class ScanActivity : AppCompatActivity() {
         streamUrl = ""
         ident = ""
         family = ""
+        protoDone = false
         if (port != null) {
-            val label = NetScan.PORTS.firstOrNull { it.first == port }?.second ?: "منفذ مخصص"
-            ports.add(port to label)
-            step = 3
-            render()
-            status("بنفحص البروتوكولات على $ip:$port — ولو عايز فحص كل المنافذ ارجع خطوة واحدة")
-            runProtocols()
-        } else {
+            ports.add(port to (NetScan.PORTS.firstOrNull { it.first == port }?.second ?: "منفذ مخصص"))
+            selectedPort = port
             step = 2
             render()
-            status("بنفحص منافذ $ip…")
-            scanPortsNow()
+            status("اختارنا $ip:$port — اضغط «فحص تلقائي» أو اكتب مسار وافحصه يدوي.")
+        } else {
+            selectedPort = -1
+            step = 1
+            render()
+            status("اختارنا $ip — اضغط «فحص منافذ $ip».")
         }
     }
 
-    private fun chooseHost(ip: String) {
-        chosen = ip
-        ports.clear()
-        findings.clear()
-        streamUrl = ""
-        ident = ""
-        family = ""
-        step = 1
-        render()
-    }
-
-    // ───── ٢) الجهاز المختار ─────
-
-    private fun renderChosen() {
-        section("٢) الجهاز المختار")
-        body.addView(row("🎯 $chosen\n${hosts[chosen]?.name ?: ""} ${hosts[chosen]?.hint ?: ""}", Color.parseColor("#A5D6A7"), 13f))
-        body.addView(space())
-        body.addView(row("الخطوة الجاية: فحص منافذ الجهاز (${NetScan.PORTS.size} منفذ معروف للرسيفرات وأجهزة أندرويد والشاشات).\nاضغط «فحص المنافذ» تحت."))
-    }
-
-    // ───── ٣) المنافذ ─────
+    // ───── ٢) المنافذ ─────
 
     private fun renderPorts() {
-        section("٣) المنافذ المفتوحة (${ports.size})")
+        section("٢) منافذ $chosen (${ports.size})")
+        if (chosen.isBlank()) {
+            body.addView(row("اختار IP من المرحلة الأولى الأول."))
+            return
+        }
         if (ports.isEmpty()) {
-            body.addView(row(if (busy) "بيفحص المنافذ…" else "ما لقيناش منافذ مفتوحة على الجهاز ده."))
+            body.addView(row(if (busy) "بيفحص ${NetScan.PORTS.size} منفذ…" else "ما لقيناش منافذ مفتوحة. اضغط «فحص المنافذ» تحت، أو ارجع وغيّر الـIP."))
             return
         }
         for ((p, label) in ports) {
-            body.addView(row("✅ $p — $label", Color.parseColor("#A5D6A7"), 12f))
+            val sel = p == selectedPort
+            body.addView(row((if (sel) "✅ " else "• ") + "$p — $label",
+                if (sel) Color.parseColor("#A5D6A7") else Color.WHITE, 12f) { selectedPort = p; render() })
             body.addView(space())
         }
-        body.addView(row("المنافذ دي هي أساس المرحلة اللي بعدها: البث (TS/HLS/RTSP/RTMP) والتحكم (ريموت/اقتران)."))
+        if (selectedPort > 0) nextRow("التالي: فحص البروتوكولات على المنفذ $selectedPort") { step = 2; render() }
+        else body.addView(row("اضغط على المنفذ اللي عايز تفحصه، وبعدها «التالي»."))
     }
 
     private fun scanPortsNow() {
@@ -360,6 +373,7 @@ class ScanActivity : AppCompatActivity() {
         busy = true
         stopFlag = false
         ports.clear()
+        selectedPort = -1
         render()
         status("🔌 بيفحص منافذ $chosen…")
         Thread {
@@ -370,144 +384,172 @@ class ScanActivity : AppCompatActivity() {
                 runOnUiThread {
                     synchronized(ports) { ports.sortBy { it.first } }
                     busy = false
-                    status(if (ports.isEmpty()) "مفيش منافذ مفتوحة." else "لقينا ${ports.size} منفذ مفتوح. التالي: البروتوكولات.")
+                    status("الفحص وقف: ${ports.size} منفذ مفتوح. اختار منفذ.")
                     render()
                 }
             })
         }.start()
     }
 
-    // ───── ٤) البروتوكولات ─────
+    // ───── ٣) البروتوكولات ─────
 
     private fun renderProtocols() {
-        section("٤) البروتوكولات (بث / إرسال / استقبال)")
-        if (findings.isEmpty()) {
-            body.addView(row(if (busy) "بيفحص البروتوكولات…" else "لسه ما فحصناش. اضغط «فحص البروتوكولات» تحت."))
+        section("٣) البروتوكولات على $chosen:$selectedPort")
+        if (selectedPort <= 0) {
+            body.addView(row("ارجع للمنافذ واختار منفذ الأول."))
             return
         }
-        for (f in findings) {
-            val ok = f.startsWith("✅")
-            body.addView(row(f, if (ok) Color.parseColor("#A5D6A7") else Color.parseColor("#B0BEC5"), 11.5f))
-            body.addView(space())
+        val modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        modeRow.addView(button("🤖 فحص تلقائي", "#66BB6A") { runAuto() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        modeRow.addView(button("✋ مسار يدوي", "#FFB74D") { runManual() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        body.addView(modeRow)
+        body.addView(space())
+        val pathRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        if (streamUrl.isNotBlank()) {
-            body.addView(row("▶ جرّب تشغيل: $streamUrl", Color.parseColor("#FFB74D"), 12f) { preview(streamUrl) })
+        pathField = EditText(this).apply {
+            hint = "مسار يدوي مثل /live/1"
+            setText("/live/1")
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#78909C"))
+            textSize = 12f
+            setSingleLine()
+            setBackgroundColor(Color.parseColor("#1A1A2E"))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
         }
-        body.addView(row("ملاحظة: بث UDP/RTP الخام ما ينفعش يتأكد بطلب HTTP — محتاج مستقبل حزم فعلي، وده مش بيتم هنا."))
+        pathRow.addView(pathField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        body.addView(pathRow)
+        body.addView(space())
+        if (findings.isEmpty()) {
+            body.addView(row(if (busy) "بيفحص…" else "اختار تلقائي (المسارات المعروفة) أو اكتب مسار وافحصه يدوي."))
+        } else {
+            for (f in findings) {
+                val ok = f.startsWith("✅")
+                body.addView(row(f, if (ok) Color.parseColor("#A5D6A7") else Color.parseColor("#B0BEC5"), 11.5f))
+                body.addView(space())
+            }
+            if (streamUrl.isNotBlank()) {
+                body.addView(row("▶ جرّب تشغيل: $streamUrl", Color.parseColor("#FFB74D"), 12f) { preview(streamUrl) })
+            }
+            if (protoDone) nextRow("التالي: فحص الريموت") { step = 3; render() }
+        }
+        body.addView(row("ملاحظة: بث UDP/RTP الخام ما ينفعش يتأكد بطلب HTTP — محتاج مستقبل حزم فعلي."))
     }
 
-    private fun runProtocols() {
-        if (busy) return
+    private fun runAuto() {
+        if (busy || selectedPort <= 0) return
         busy = true
         stopFlag = false
         findings.clear()
         streamUrl = ""
+        protoDone = false
         render()
         Thread {
             try {
-                val httpPorts = ports.filter { isHttp(it.first) }.map { it.first }.take(3)
-                val hasRtsp = ports.any { it.first == 554 || it.first == 8554 }
-
-                // أ) تعريف الجهاز
-                status("🔎 تعريف الجهاز…")
-                for (port in httpPorts) {
-                    for (path in NetScan.ID_PATHS.take(7)) {
+                val port = selectedPort
+                if (port == 554 || port == 8554) {
+                    for (path in listOf("/", "/live", "/stream", "/av0", "/onvif1")) {
+                        if (stopFlag) return@Thread
+                        val r = NetScan.rtsp(chosen, port, path, if (path == "/") "OPTIONS" else "DESCRIBE")
+                        add((if (r.contains("200")) "✅ " else "❌ ") + "RTSP $path — $r")
+                        pause(150)
+                    }
+                } else if (port == 1935) {
+                    val ok = NetScan.rtmp(chosen, 1935)
+                    add(if (ok) "✅ RTMP شغال (مصافحة سليمة)" else "❌ منفذ مفتوح لكن مصافحة RTMP فشلت")
+                } else {
+                    // تعريف + مسارات بث + إرسال واستجابة على نفس المنفذ
+                    status("🔎 تعريف الجهاز…")
+                    for (path in NetScan.ID_PATHS.take(8)) {
                         if (stopFlag) return@Thread
                         val o = NetScan.http(chosen, port, path)
                         if (o.status in 200..299 && o.body.isNotBlank() && o.kind != "TS") {
                             ident = "$path → ${o.status} • ${o.kind} • ${o.body.take(70)}"
-                            add("✅ تعريف: http://$chosen:$port$ident")
+                            add("✅ تعريف: $ident")
                             break
                         }
                         pause(150)
                     }
-                    if (ident.isNotEmpty()) break
-                }
-                if (ident.isEmpty()) add("⚠ مفيش مسار تعريف رد بمحتوى معروف")
-
-                // ب) البث عبر HTTP
-                status("📺 فحص مسارات البث…")
-                for (port in httpPorts) {
-                    var found = false
+                    if (ident.isEmpty()) add("⚠ مفيش مسار تعريف رد بمحتوى")
+                    status("📺 فحص مسارات البث…")
                     for (path in NetScan.STREAM_PATHS) {
                         if (stopFlag) return@Thread
                         val o = NetScan.http(chosen, port, path)
-                        if (o.kind == "TS" || o.kind == "HLS") {
-                            add("✅ بث ${o.kind}: ${o.url} — ${o.ms}ms")
-                            if (streamUrl.isEmpty()) streamUrl = o.url
-                            found = true
-                        } else if (o.status in 200..299 && o.kind == "HTML/XML") {
-                            add("• صفحة ويب: ${o.url} (${o.status})")
+                        when {
+                            o.kind == "TS" || o.kind == "HLS" -> {
+                                add("✅ بث ${o.kind}: ${o.url} — ${o.status} • ${o.ms}ms")
+                                if (streamUrl.isEmpty()) streamUrl = o.url
+                            }
+                            o.status in 300..399 -> add("• تحويل: $path → ${o.status} ${o.location.take(40)}")
+                            o.status in 200..299 && o.kind != "فاضي" -> add("• رد: $path → ${o.status} • ${o.kind}")
                         }
-                        pause(200)
+                        pause(180)
                     }
-                    if (found) break
-                }
-                if (streamUrl.isEmpty()) add("⚠ مفيش بث HTTP (TS/HLS) اتأكد على المنافذ المفتوحة")
-
-                // ج) RTSP
-                if (hasRtsp) {
-                    status("🎥 فحص RTSP…")
-                    for (p in ports.filter { it.first == 554 || it.first == 8554 }.map { it.first }) {
-                        for (path in listOf("/", "/live", "/stream", "/av0", "/onvif1")) {
-                            if (stopFlag) return@Thread
-                            val r = NetScan.rtsp(chosen, p, path, if (path == "/") "OPTIONS" else "DESCRIBE")
-                            add((if (r.contains("200")) "✅ " else "❌ ") + "RTSP $p$path — $r")
-                            if (r.contains("200") && path != "/") break
-                            pause(150)
-                        }
-                    }
-                } else {
-                    add("• مفيش منفذ RTSP مفتوح (554/8554)")
-                }
-
-                // د) RTMP
-                if (ports.any { it.first == 1935 }) {
-                    status("📡 فحص RTMP…")
-                    val ok = NetScan.rtmp(chosen, 1935)
-                    add(if (ok) "✅ RTMP شغال على 1935 (مصافحة سليمة)" else "❌ منفذ 1935 مفتوح لكن المصافحة فشلت")
-                }
-
-                // هـ) التحكم والأجهزة الذكية
-                status("🎛 فحص التحكم…")
-                for ((p, label) in ports) {
-                    if (stopFlag) return@Thread
-                    when (p) {
-                        5555 -> {
-                            val b = NetScan.banner(chosen, 5555)
-                            add(if (b.startsWith("CNXN")) "✅ ADB مفتوح على 5555 — ممكن إرسال أزرار بعد الموافقة على الجهاز"
-                            else "• منفذ 5555 مفتوح (بانر: ${b.take(20)})")
-                        }
-                        6466, 6467 -> add("✅ $label مفتوح — ريموت Android TV/Google TV (محتاج اقتران بكود)")
-                        8009 -> add("✅ Cast على 8009 — Google TV/Chromecast (محتاج اقتران)")
-                        7000, 7001 -> add("✅ $label مفتوح — AirPlay (محتاج اقتران)")
-                        8060 -> add("✅ Roku على 8060 — أزرار HTTP بدون اقتران")
-                        8001, 8002 -> add("✅ $label مفتوح — واجهة Samsung/Enigma2")
-                        3000, 3001, 9197 -> add("✅ $label مفتوح — تحكم LG webOS (محتاج مفتاح اقتران)")
-                        20000 -> add("✅ 20000 مفتوح — تحكم GX6605 (بروتوكول خاص)")
-                        9890 -> add("✅ 9890 مفتوح — واجهة Sat2IP/Availink (ريموت HTTP + JSON)")
-                    }
-                }
-                if (findings.none { it.contains("بث") || it.contains("RTSP") }) {
-                    add("⚠ ما لقيناش بروتوكول بث معروف على الجهاز ده")
+                    if (streamUrl.isEmpty()) add("⚠ مفيش بث (TS/HLS) اتأكد على المسارات المعروفة")
+                    status("📨 إرسال واستجابة…")
+                    val sendPath = if (streamUrl.isNotBlank()) streamUrl.substringAfter(":$port") else "/"
+                    val g = NetScan.http(chosen, port, sendPath.ifBlank { "/" })
+                    add("📨 استجابة GET $sendPath → ${g.status} • ${g.kind} • ${g.ms}ms")
+                    val post = NetScan.httpPost(chosen, port, sendPath.ifBlank { "/" }, "probe=1")
+                    add("📨 استجابة POST $sendPath → ${post.status} • ${post.kind} • ${post.ms}ms")
                 }
             } catch (e: Exception) {
-                add("❌ خطأ في الفحص: ${e.javaClass.simpleName}: ${e.message}")
+                add("❌ خطأ: ${e.javaClass.simpleName}: ${e.message}")
             } finally {
                 runOnUiThread {
                     busy = false
-                    status("خلصنا البروتوكولات. التالي: طريقة الريموت.")
+                    protoDone = true
+                    status("الفحص وقف. راجع النتائج، وبعدها «التالي: فحص الريموت».")
                     render()
                 }
             }
         }.start()
     }
 
-    private fun isHttp(p: Int) = p in listOf(80, 443, 3000, 5000, 5001, 8000, 8001, 8002, 8008, 8060, 8080, 8081, 8443, 8888, 9000, 9090, 9890, 32400, 49000, 12345)
+    private fun runManual() {
+        if (busy || selectedPort <= 0) return
+        val path = (pathField?.text?.toString() ?: "").trim().ifBlank { "/" }
+        busy = true
+        stopFlag = false
+        findings.clear()
+        protoDone = false
+        render()
+        Thread {
+            try {
+                val port = selectedPort
+                if (port == 554 || port == 8554) {
+                    val r = NetScan.rtsp(chosen, port, path, "DESCRIBE")
+                    add((if (r.contains("200")) "✅ " else "❌ ") + "RTSP $path — $r")
+                } else {
+                    val g = NetScan.http(chosen, port, path)
+                    add("GET $path → ${g.status} • ${g.kind} • ${g.ms}ms" + (if (g.body.isNotBlank()) " ⟵ ${g.body.take(90)}" else ""))
+                    if (g.kind == "TS" || g.kind == "HLS") {
+                        streamUrl = g.url
+                        add("✅ ده بث ${g.kind}: ${g.url}")
+                    }
+                    val p = NetScan.httpPost(chosen, port, path, "probe=1")
+                    add("POST $path → ${p.status} • ${p.kind} • ${p.ms}ms")
+                }
+            } catch (e: Exception) {
+                add("❌ خطأ: ${e.message}")
+            } finally {
+                runOnUiThread {
+                    busy = false
+                    protoDone = true
+                    status("خلصنا المسار اليدوي.")
+                    render()
+                }
+            }
+        }.start()
+    }
+
+    private var pathField: EditText? = null
 
     private fun add(line: String) {
         synchronized(findings) { findings.add(line) }
-        report.append(line).append('\n')
         runOnUiThread { render() }
     }
 
@@ -515,10 +557,10 @@ class ScanActivity : AppCompatActivity() {
         try { Thread.sleep(ms) } catch (e: Exception) { }
     }
 
-    // ───── ٥) الريموت ─────
+    // ───── ٤) الريموت ─────
 
     private fun renderRemote() {
-        section("٥) طريقة الريموت والبث على الجهاز")
+        section("٤) طريقة الريموت")
         if (family.isBlank()) {
             body.addView(row(if (busy) "بيحدد نوع الجهاز…" else "اضغط «فحص الريموت» تحت."))
             return
@@ -529,6 +571,7 @@ class ScanActivity : AppCompatActivity() {
             body.addView(row(l, Color.WHITE, 11.5f))
             body.addView(space())
         }
+        nextRow("التالي: الخلاصة") { step = 4; render() }
     }
 
     private fun detectRemote() {
@@ -562,111 +605,148 @@ class ScanActivity : AppCompatActivity() {
         when {
             family.startsWith("Availink") -> {
                 out.add("الريموت: HTTP — GET/POST /api/ir/<اسم الزر> (up, down, enter, channel_up…).")
-                out.add("الدخول: POST /api/login بحقلي UserName وPassword، وبعدها كوكي جلسة.")
+                out.add("الدخول: POST /api/login بحقلي UserName وPassword ← كوكي جلسة.")
                 out.add("القنوات: GET /json/channel/listrange، والحالية: /json/channel/current.")
                 out.add("التطبيق بيعمل ده بالفعل على الرسيفرات دي.")
             }
             family == "Enigma2" -> {
                 out.add("الريموت: HTTP — /web/remotecontrol?command=<رقم>، والقنوات من /web/servicelist.")
-                out.add("محتاج تفعيل الويب في الرسيفر (بورت 80 أو 8001) ويوزر/باسورد.")
-                out.add("الترميز على السيرفر ممكن يمنع الأوامر — محتاج تجربة.")
+                out.add("محتاج تفعيل الويب في الرسيفر (80 أو 8001) ويوزر/باسورد.")
             }
             family.startsWith("GX6605") -> {
-                out.add("التحكم على بورت 20000 ببروتوكول خاص (TCP) مش HTTP.")
-                out.add("محتاج تسجيل جلسة من ريموت الجهاز نفسه لمعرفة صيغة الأوامر.")
-                out.add("التطبيق بيكتشف المنفذ بس، ومش بيبعت أوامر من غير الصيغة.")
+                out.add("التحكم على 20000 ببروتوكول TCP خاص، مش HTTP.")
+                out.add("محتاج تسجيل جلسة من ريموت الجهاز لمعرفة صيغة الأوامر.")
             }
             family.startsWith("Android TV") || family.startsWith("Google") -> {
-                out.add("الريموت بيحتاج اقتران: منفذ 6466/6467 (Android TV Remote Service) مع كود بيظهر على الشاشة.")
-                out.add("Cast على 8009 بيحتاج اقتران من التطبيق الرسمي.")
-                out.add("التطبيق بيكتشف الخدمات دي، ومش بيقدر يبعت أمر من غير الاقتران.")
+                out.add("الريموت محتاج اقتران: 6466/6467 (Android TV Remote) بكود بيظهر على الشاشة.")
+                out.add("Cast على 8009 محتاج اقتران كذلك.")
+                out.add("التطبيق بيكتشفهم بس، ومش بيبعت أمر من غير اقتران.")
             }
             family.startsWith("أندرويد") -> {
-                out.add("ADB مفتوح على 5555: ممكن إرسال أزرار بـ adb shell input keyevent بعد الموافقة على بصمة الجهاز.")
-                out.add("كمان ممكن سحب/دفع ملفات — بس ده محتاج إذن الجهاز.")
+                out.add("ADB على 5555: ممكن إرسال أزرار بـ adb shell input keyevent بعد الموافقة على الجهاز.")
             }
-            family.startsWith("Samsung") -> {
-                out.add("تحكم Samsung على 8001/8002 بيحتاج اقتران وتأكيد على الشاشة.")
-            }
-            family.startsWith("LG") -> {
-                out.add("تحكم webOS على 3000/3001 بيحتاج مفتاح اقتران.")
-            }
-            family == "Roku" -> {
-                out.add("Roku على 8060: أزرار HTTP مباشرة مثل /keypress/Home بدون اقتران.")
-            }
-            family.startsWith("Apple") -> {
-                out.add("AirPlay على 7000 بيحتاج اقتران (كود).")
-            }
+            family.startsWith("Samsung") -> out.add("تحكم Samsung على 8001/8002 محتاج اقتران وتأكيد على الشاشة.")
+            family.startsWith("LG") -> out.add("تحكم webOS على 3000/3001 محتاج مفتاح اقتران.")
+            family == "Roku" -> out.add("Roku على 8060: أزرار HTTP مباشرة مثل /keypress/Home بدون اقتران.")
+            family.startsWith("Apple") -> out.add("AirPlay على 7000 محتاج اقتران بكود.")
             else -> {
                 out.add("ما لقيناش واجهة تحكم معروفة على المنافذ المفتوحة.")
-                out.add("الطريق الأقرب: تسجيل جلسة الشبكة من ريموت الجهاز أثناء الضغط على زر، ونشوف البروتوكول.")
+                out.add("الطريق الأقرب: تسجيل جلسة الشبكة من ريموت الجهاز أثناء الضغط على زر.")
             }
         }
         out.add("البث: " + if (streamUrl.isNotBlank()) streamUrl else "ما اتأكدش بث على المسارات المعروفة")
-        if (p.contains(9890)) out.add("لو الجهاز رسيفر Availink: البث عادةً http://IP:9891/live/<رقم> أو /live على نفس بورت الواجهة.")
+        if (p.contains(9890)) out.add("على رسيفرات Availink: البث عادةً http://IP:9891/live/<رقم> أو /live على بورت الواجهة.")
         return out
     }
 
-    // ───── ٦) الخلاصة ─────
+    // ───── ٥) الخلاصة ─────
+
+    /** خلاصة بلغة واضحة: إيه اللي اتأكد بالظبط، وإيه اللي لسه مش معروف. */
+    private fun plainSummary(): List<String> {
+        val out = ArrayList<String>()
+        out.add("الجهاز: " + chosen.ifBlank { "غير محدد" })
+        out.add("بيرد على الشبكة: " + if (chosen.isNotBlank()) "أيوه" else "لسه ما اتأكدش")
+        out.add("النوع المتوقع: " + family.ifBlank { "غير معروف" })
+        out.add(
+            "المنافذ المفتوحة: " + if (ports.isEmpty()) "ما لقيناش"
+            else ports.joinToString("، ") { "${it.first} (${it.second})" }
+        )
+        out.add(
+            "البث: " + if (streamUrl.isNotBlank()) "اتأكد على $streamUrl"
+            else "ما اتأكدش بث على المسارات اللي جربناها"
+        )
+        out.add(
+            "التحكم: " + when {
+                family.startsWith("Availink") -> "HTTP /api/ir — التطبيق بيدعمه"
+                family.startsWith("Roku") -> "HTTP على 8060 — بدون اقتران"
+                family.startsWith("Enigma2") -> "HTTP /web/remotecontrol — محتاج تفعيل ويب"
+                family.contains("Android TV") || family.startsWith("Google") -> "محتاج اقتران بكود — مش آلي"
+                family.startsWith("Samsung") || family.startsWith("LG") || family.startsWith("Apple") -> "محتاج اقتران — مش آلي"
+                family.startsWith("أندرويد") -> "ADB — محتاج موافقة على الجهاز"
+                else -> "ما اتحددش"
+            }
+        )
+        out.add("لسه مش معروف: بث UDP/RTP الخام، وأي ريموت محتاج اقتران أو كود على الشاشة.")
+        return out
+    }
 
     private fun renderSummary() {
-        section("٦) الخلاصة")
-        body.addView(row("الجهاز: $chosen\nالنوع: ${family.ifBlank { "غير معروف" }}\nالمنافذ: ${ports.joinToString(", ") { it.first.toString() }}", Color.WHITE, 12f))
-        body.addView(space())
-        body.addView(row("البروتوكولات: ${findings.size} نتيجة (شوف مرحلة ٤)", Color.WHITE, 12f))
-        body.addView(space())
+        section("٥) الخلاصة بلغة واضحة")
+        for (l in plainSummary()) {
+            body.addView(row(l, Color.WHITE, 12f))
+            body.addView(space())
+        }
         if (streamUrl.isNotBlank()) {
             body.addView(row("▶ تشغيل البث المكتشف", Color.parseColor("#FFB74D"), 13f) { preview(streamUrl) })
             body.addView(space())
         }
-        body.addView(row("📋 نسخ التقرير", Color.parseColor("#4FC3F7"), 13f) { copyReport() })
+        body.addView(row("🤖 مشاركة التقرير مع تطبيق ذكاء اصطناعي", Color.parseColor("#A5D6A7"), 13f) { shareAi() })
         body.addView(space())
-        body.addView(row("💾 استخدم الجهاز ده كرسيفر في التطبيق", Color.parseColor("#A5D6A7"), 13f) { useAsDevice() })
+        body.addView(row("📋 نسخ التقرير كبرومبت جاهز", Color.parseColor("#4FC3F7"), 13f) { copyAi() })
         body.addView(space())
-        body.addView(row("ما نفعش نتأكد منه هنا: بث UDP/RTP الخام، والريموت اللي محتاج اقتران بكود أو بصمة (Android TV/Google TV، Samsung، LG، AirPlay)."))
+        body.addView(row("💾 استخدم الجهاز ده كرسيفر في التطبيق", Color.parseColor("#FFCC80"), 13f) { useAsDevice() })
+    }
+
+    /** برومبت جاهز للصق في أي تطبيق ذكاء اصطناعي. */
+    private fun aiPrompt(): String = buildString {
+        appendLine("أنت خبير شبكات ورسيفرات وأجهزة أندرويد تي في وشاشات ذكية.")
+        appendLine("ده تقرير مسح جهاز على شبكة محلية من تطبيق SatLiveMas (ماسح شبكة على مراحل).")
+        appendLine("حلّل النتيجة بالعربي وباختصار، وقول لي:")
+        appendLine("١) نوع الجهاز على الأرجح وإيه اللي بيدل على كده.")
+        appendLine("٢) طرق البث المتاحة، والرابط الأنسب لتشغيل القناة الحالية.")
+        appendLine("٣) طريقة التحكم (الريموت): البروتوكول والخطوات، وهل محتاج اقتران أو باسورد.")
+        appendLine("٤) أي مسار أو منفذ أو بروتوكول تاني يستحق التجربة، بالأوامر لو ممكن.")
+        appendLine()
+        appendLine("— بيانات المسح —")
+        appendLine("الجهاز: $chosen")
+        appendLine("النوع المتوقع: ${family.ifBlank { "غير معروف" }}")
+        appendLine("المنافذ المفتوحة: " + ports.joinToString(", ") { "${it.first}=${it.second}" })
+        appendLine("المنفذ اللي اتفحص: $selectedPort")
+        appendLine("تعريف الجهاز: " + ident.ifBlank { "غير متاح" })
+        appendLine("البث المكتشف: " + streamUrl.ifBlank { "لا شيء" })
+        appendLine("نتائج البروتوكولات:")
+        for (f in findings) appendLine("  - $f")
+        appendLine("ملاحظة: بث UDP/RTP الخام مش ممكن التأكد منه بطلب HTTP.")
+    }
+
+    private fun shareAi() {
+        val i = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_SUBJECT, "تقرير مسح شبكة — SatLiveMas")
+            putExtra(Intent.EXTRA_TEXT, aiPrompt())
+        }
+        try {
+            startActivity(Intent.createChooser(i, "شارك التقرير مع تطبيق ذكاء اصطناعي"))
+        } catch (e: Exception) {
+            toast("تعذّرت المشاركة — انسخ التقرير بدلًا منها")
+        }
+    }
+
+    private fun copyAi() {
+        val cm = getSystemService(ClipboardManager::class.java)
+        cm.setPrimaryClip(ClipData.newPlainText("scan", aiPrompt()))
+        toast("تم نسخ البرومبت — الصقه في أي تطبيق ذكاء اصطناعي")
     }
 
     private fun preview(url: String) {
         try {
-            startActivity(
-                android.content.Intent(this, PreviewActivity::class.java)
-                    .putExtra("url", url)
-                    .putExtra("label", url)
-            )
+            startActivity(Intent(this, PreviewActivity::class.java).putExtra("url", url).putExtra("label", url))
         } catch (e: Exception) {
             toast("تعذّر فتح المعاينة")
         }
     }
 
-    private fun copyReport() {
-        val sb = StringBuilder()
-        sb.append("— تقرير مسح الشبكة —\n")
-        sb.append("الجهاز: ").append(chosen).append('\n')
-        sb.append("النوع: ").append(family.ifBlank { "غير معروف" }).append('\n')
-        sb.append("المنافذ: ").append(ports.joinToString(", ") { "${it.first} (${it.second})" }).append('\n')
-        sb.append("البروتوكولات:\n")
-        for (f in findings) sb.append("  ").append(f).append('\n')
-        sb.append("البث: ").append(if (streamUrl.isBlank()) "غير مؤكد" else streamUrl).append('\n')
-        val cm = getSystemService(android.content.ClipboardManager::class.java)
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("scan", sb.toString()))
-        toast("تم نسخ التقرير")
-    }
-
     private fun useAsDevice() {
         if (chosen.isBlank()) return
         store.host = chosen
-        val web = ports.firstOrNull { isHttp(it.first) }?.first
+        val web = (if (selectedPort in listOf(80, 443, 8080, 8001, 9890)) selectedPort else -1)
+            .takeIf { it > 0 }
+            ?: ports.firstOrNull { it.first in listOf(80, 443, 8080, 8001, 9890) }?.first
         if (web != null) store.webPort = web
-        val stream = ports.firstOrNull { it.first == 9891 }?.first
-            ?: ports.firstOrNull { it.first == 554 }?.first
-            ?: web
+        val stream = ports.firstOrNull { it.first == 9891 }?.first ?: web
         if (stream != null) store.streamPort = stream
         ReceiverApi.reset()
         toast("اتحفظ: ${store.host} • واجهة ${store.webPort} • بث ${store.streamPort}")
-        status("اتحفظ كجهاز. لو محتاج بروفايل معيّن، افتح الإعدادات → بروفايلات الرسيفر.")
-    }
-
-    private fun status(t: String) {
-        runOnUiThread { statusText.text = t }
+        status("اتحفظ كجهاز. لو محتاج بروفايل معيّن: الإعدادات ← الرسيفر والبروفايلات.")
     }
 }

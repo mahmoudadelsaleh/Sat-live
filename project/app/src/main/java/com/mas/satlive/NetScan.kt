@@ -137,6 +137,48 @@ object NetScan {
         }
     }
 
+    /** طلب POST قصير بنفس أسلوب http — لفحص «الإرسال والاستجابة». */
+    fun httpPost(ip: String, port: Int, path: String, form: String, timeoutMs: Int = 2500): HttpOut {
+        val scheme = if (port == 443 || port == 8443) "https" else "http"
+        val url = "$scheme://$ip:$port" + (if (path.startsWith("/")) path else "/$path")
+        var c: HttpURLConnection? = null
+        val t0 = System.currentTimeMillis()
+        return try {
+            val cn = URL(url).openConnection() as HttpURLConnection
+            c = cn
+            cn.requestMethod = "POST"
+            cn.connectTimeout = timeoutMs
+            cn.readTimeout = timeoutMs
+            cn.instanceFollowRedirects = false
+            cn.doOutput = true
+            cn.setRequestProperty("User-Agent", "SatLiveMas/1.4.11")
+            cn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            cn.setRequestProperty("Connection", "close")
+            if (cn is javax.net.ssl.HttpsURLConnection) {
+                try {
+                    cn.sslSocketFactory = trustAll()
+                    cn.setHostnameVerifier { _, _ -> true }
+                } catch (e: Exception) { }
+            }
+            cn.outputStream.use { it.write(form.toByteArray()) }
+            val status = cn.responseCode
+            val type = (cn.contentType ?: "").substringBefore(';')
+            val stream = try { if (status < 400) cn.inputStream else cn.errorStream } catch (e: Exception) { null }
+            val buf = ByteArray(4096)
+            var got = 0
+            try { if (stream != null) got = stream.read(buf) } catch (e: Exception) { }
+            try { stream?.close() } catch (e: Exception) { }
+            try { cn.disconnect() } catch (e: Exception) { }
+            val body = if (got > 0) text(buf, got) else ""
+            HttpOut(url, status, type, cn.getHeaderField("Server") ?: "", cn.getHeaderField("Location") ?: "",
+                body, System.currentTimeMillis() - t0, kind(buf, got, type, body))
+        } catch (e: Exception) {
+            HttpOut(url, -1, "", "", "", e.javaClass.simpleName + ": " + (e.message ?: ""), System.currentTimeMillis() - t0, "لا رد")
+        } finally {
+            try { c?.disconnect() } catch (e: Exception) { }
+        }
+    }
+
     private fun trustAll(): javax.net.ssl.SSLSocketFactory {
         val tm = object : javax.net.ssl.X509TrustManager {
             override fun checkClientTrusted(c: Array<java.security.cert.X509Certificate>?, a: String?) { }
