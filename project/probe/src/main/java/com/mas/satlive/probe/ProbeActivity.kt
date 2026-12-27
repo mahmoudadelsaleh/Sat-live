@@ -58,7 +58,7 @@ class ProbeActivity : AppCompatActivity() {
             typeface = Typeface.DEFAULT_BOLD
         })
         root.addView(TextView(this).apply {
-            text = "فحص شبكة الرسيفرات: اكتشاف، منافذ، مسارات API، أشكال البث، ولقطة الشاشة"
+            text = "فحص شبكة الرسيفرات: اكتشاف، منافذ، دخول حقيقي، مسارات API، RTSP، والبث"
             setTextColor(Color.parseColor("#B0BEC5"))
             textSize = 11f
             setPadding(0, dp(2), 0, dp(8))
@@ -81,8 +81,8 @@ class ProbeActivity : AppCompatActivity() {
             setHintTextColor(Color.GRAY)
         }
         fLogin = EditText(this).apply {
-            hint = "مسار الدخول"
-            setText("/m/Login.htm")
+            hint = "مسار الدخول (اختياري)"
+            setText("")
             setTextColor(Color.WHITE)
             textSize = 12f
             setHintTextColor(Color.GRAY)

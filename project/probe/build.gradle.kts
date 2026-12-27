@@ -11,8 +11,8 @@ android {
         applicationId = "com.mas.satlive.probe"
         minSdk = 26
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     // نفس مفتاح التطبيق الرئيسي، عشان يتوقّع بنفس الطريقة اللي بتشتغل عنده

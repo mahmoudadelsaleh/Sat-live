@@ -4,3 +4,4 @@ project/.gradle/
 project/local.properties
 .gradle/
 local.properties
+project/probe/build/

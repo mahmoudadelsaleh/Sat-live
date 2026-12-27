@@ -39,7 +39,13 @@ data class HttpProbe(
         (if (type.isNotBlank()) " • " + type else "") + " • " + ms + "ms"
 }
 
-data class StreamProbe(val url: String, val kind: String, val ok: Boolean, val detail: String) {
+data class StreamProbe(
+    val url: String,
+    val kind: String,
+    val ok: Boolean,
+    val detail: String,
+    val programs: List<Int> = emptyList()
+) {
     fun line(): String = (if (ok) "✅ " else "❌ ") + kind + " • " + url + " — " + detail
 }
 
@@ -91,20 +97,15 @@ object Net {
     /** مسارات خفيفة للأجهزة اللي مش رسيفر (راوتر/كاميرا/غير معروف). */
     val LIGHT_PATHS = listOf("/", "/device_desc.xml", "/status", "/login", "/web/about")
 
-    /** أشكال روابط البث اللي بنجرّبها، ومنها روابط من غير رقم قناة. */
+    /**
+     * روابط البث عبر HTTP فقط. RTSP ليه قسمه الخاص بعميل حقيقي (Net.rtsp)،
+     * لأن java.net.URL بيرفض rtsp:// وبيطلع MalformedURLException مش نتيجة حقيقية.
+     */
     fun streamUrls(ip: String, port: Int): List<Pair<String, String>> = listOf(
-        "http://$ip:$port/live/0" to "HTTP-TS /live/0",
-        "http://$ip:$port/live/1" to "HTTP-TS /live/1",
         "http://$ip:$port/live/" to "HTTP-TS /live/ (بدون رقم)",
+        "http://$ip:$port/live/1" to "HTTP-TS /live/1",
         "http://$ip:$port/stream" to "HTTP-TS /stream",
-        "http://$ip:$port/1.ts" to "HTTP-TS /1.ts",
-        "http://$ip:$port/hls/live.m3u8" to "HLS /hls/live.m3u8",
-        "http://$ip:$port/playlist.m3u8" to "HLS /playlist.m3u8",
-        "http://$ip:$port/live.m3u8" to "HLS /live.m3u8",
-        "http://$ip:$port/" to "HTTP الجذر",
-        "rtsp://$ip:554/" to "RTSP DESCRIBE /",
-        "rtsp://$ip:554/stream" to "RTSP DESCRIBE /stream",
-        "rtsp://$ip:554/live" to "RTSP DESCRIBE /live"
+        "http://$ip:$port/1.ts" to "HTTP-TS /1.ts"
     )
 
     fun snapshotPaths(): List<String> = listOf(
@@ -345,44 +346,65 @@ object Net {
 
     // ───── البث ─────
 
+    /**
+     * فحص بث HTTP: نفتح، نقرأ كام كيلو، ونقفل فورًا.
+     * ممنوع نسيب الاتصال مفتوح: الرسيفر سيرفر بخيط واحد وأي بث مفتوح بيوقّف كل حاجة تانية.
+     */
     fun streamProbe(url: String, cancel: () -> Boolean): StreamProbe {
-        if (url.startsWith("rtsp", true)) return rtspProbe(url, cancel)
+        if (url.startsWith("rtsp", true)) {
+            val t = splitRtsp(url)
+            if (t.first.isBlank()) return StreamProbe(url, "RTSP", false, "رابط RTSP غير مفهوم")
+            val d = rtsp(t.first, t.second, t.third, "DESCRIBE", cancel)
+            return StreamProbe(url, "RTSP", d.ok, d.detail)
+        }
         var c: HttpURLConnection? = null
         return try {
             val cn = URL(url).openConnection() as HttpURLConnection
             c = cn
             cn.connectTimeout = 2500
             cn.readTimeout = 4000
-            cn.instanceFollowRedirects = true
-            cn.setRequestProperty("User-Agent", "SatLiveProbe/1.0")
+            cn.instanceFollowRedirects = false
+            cn.setRequestProperty("User-Agent", "SatLiveProbe/1.3")
+            cn.setRequestProperty("Connection", "close")
             val status = cn.responseCode
-            if (status == 401 || status == 403) return StreamProbe(url, "يحتاج يوزر/باسورد", false, "HTTP $status")
-            if (status !in 200..399) return StreamProbe(url, "خطأ", false, "HTTP $status")
+            if (status == 401 || status == 403) {
+                return StreamProbe(url, "يحتاج يوزر/باسورد", false, "HTTP $status")
+            }
+            if (status in 300..399) {
+                val loc = cn.getHeaderField("Location") ?: ""
+                return StreamProbe(url, "تحويل", false, "HTTP $status → $loc")
+            }
+            if (status !in 200..299) return StreamProbe(url, "خطأ", false, "HTTP $status")
             val ct = (cn.contentType ?: "").lowercase()
-            val buf = ByteArray(4096)
+            val buf = ByteArray(16384)
             var n = 0
             try {
                 val ins = cn.inputStream
-                n = ins.read(buf)
+                // نقرأ 4 كيلو على الأقل (كافي لـPAT/PMT وأول حزم) وبعدها نقفل على طول
+                while (n < buf.size) {
+                    val k = ins.read(buf, n, buf.size - n)
+                    if (k <= 0) break
+                    n += k
+                    if (n >= 4096) break
+                }
                 ins.close()
             } catch (e: Exception) { }
+            try { cn.disconnect() } catch (e: Exception) { }
             if (n <= 0) return StreamProbe(url, "فاضي", false, "لم تصل بيانات")
             val b0 = buf[0].toInt() and 0xFF
             val b1 = if (n > 1) buf[1].toInt() and 0xFF else -1
-            var ts = 0
-            var i = 0
-            while (i + 188 < n) {
-                if ((buf[i].toInt() and 0xFF) == 0x47 && (buf[i + 188].toInt() and 0xFF) == 0x47) {
-                    ts++
-                    if (ts >= 2) break
-                }
-                i++
-            }
+            val ts = tsInfo(buf, n)
             val head = String(buf, 0, minOf(n, 400), Charsets.ISO_8859_1)
             when {
                 head.startsWith("#EXTM3U") || head.contains("#EXT-X-") || ct.contains("mpegurl") ->
                     StreamProbe(url, "HLS", true, "قائمة تشغيل m3u8")
-                ts >= 2 || ct.contains("mp2t") -> StreamProbe(url, "MPEG-TS", true, "تزامن 0x47 كل 188 بايت")
+                ts.first || ct.contains("mp2t") ->
+                    StreamProbe(
+                        url, "MPEG-TS", true,
+                        "تزامن 0x47 كل 188 بايت" +
+                            (if (ts.second.isNotEmpty()) " • برنامج PMT: " + ts.second.joinToString(",") else "") +
+                            " • أول $n بايت"
+                    )
                 b0 == 0xFF && b1 == 0xD8 -> StreamProbe(url, "JPEG", true, "صورة JPEG (ممكن تكون لقطة!)")
                 head.trimStart().startsWith("{") || head.trimStart().startsWith("<") ->
                     StreamProbe(url, "نص (JSON/HTML)", false, "رد نصي وليس بث: " + head.take(80).replace(Regex("\\s+"), " "))
@@ -395,34 +417,116 @@ object Net {
         }
     }
 
-    /** RTSP DESCRIBE: نقرأ سطر الحالة والنوع فقط. UDP/RTP مش ممكن فحصه بطلب. */
-    private fun rtspProbe(url: String, cancel: () -> Boolean): StreamProbe {
-        var s: Socket? = null
+    /**
+     * قراءة أول حزم TS: هل فيه تزامن 0x47 كل 188 بايت؟ وإيه أرقام البرامج في PAT/PMT؟
+     * رقم البرنامج بيفرق بين قناة وقناة، وبيقولنا هل الرقم في المسار بيغيّر حاجة.
+     */
+    fun tsInfo(buf: ByteArray, n: Int): Pair<Boolean, List<Int>> {
+        var sync = -1
+        val lim = minOf(n, 400)
+        for (i in 0 until lim) {
+            if ((buf[i].toInt() and 0xFF) == 0x47 && i + 188 < n && (buf[i + 188].toInt() and 0xFF) == 0x47) {
+                sync = i
+                break
+            }
+        }
+        if (sync < 0) return Pair(false, emptyList())
+        val programs = ArrayList<Int>()
+        var i = sync
+        while (i + 188 <= n) {
+            if ((buf[i].toInt() and 0xFF) != 0x47) {
+                i++
+                continue
+            }
+            val pusi = (buf[i + 1].toInt() and 0x40) != 0
+            val pid = ((buf[i + 1].toInt() and 0x1F) shl 8) or (buf[i + 2].toInt() and 0xFF)
+            if (pusi) {
+                val afc = (buf[i + 3].toInt() shr 4) and 0x3
+                var off = i + 4
+                if (afc == 2 || afc == 3) off += 1 + (buf[off].toInt() and 0xFF)
+                if (off < i + 188) {
+                    val ptr = buf[off].toInt() and 0xFF
+                    val s = off + 1 + ptr
+                    if (s + 8 < i + 188) {
+                        val tableId = buf[s].toInt() and 0xFF
+                        val secLen = ((buf[s + 1].toInt() and 0x0F) shl 8) or (buf[s + 2].toInt() and 0xFF)
+                        val end = minOf(s + 3 + secLen - 4, i + 188)
+                        if (tableId == 0x00 && pid == 0) {
+                            var p = s + 8
+                            while (p + 4 <= end) {
+                                val prog = ((buf[p].toInt() and 0xFF) shl 8) or (buf[p + 1].toInt() and 0xFF)
+                                if (prog != 0 && !programs.contains(prog)) programs.add(prog)
+                                p += 4
+                            }
+                        } else if (tableId == 0x02 && s + 4 < i + 188) {
+                            val prog = ((buf[s + 3].toInt() and 0xFF) shl 8) or (buf[s + 4].toInt() and 0xFF)
+                            if (prog != 0 && !programs.contains(prog)) programs.add(prog)
+                        }
+                    }
+                }
+            }
+            i += 188
+        }
+        return Pair(true, programs)
+    }
+
+    /** يفصل رابط RTSP لقطع من غير java.net.URL (اللي بيرفض المخطط ده). */
+    fun splitRtsp(url: String): Triple<String, Int, String> {
+        val m = Regex("(?i)^rtsp://([^/:\\s]+)(?::(\\d+))?(/.*)?$").find(url.trim())
+            ?: return Triple("", 554, "/")
+        val host = m.groupValues[1]
+        val port = m.groupValues[2].toIntOrNull() ?: 554
+        val path = m.groupValues[3].ifBlank { "/" }
+        return Triple(host, port, path)
+    }
+
+    /**
+     * عميل RTSP حقيقي: اتصال TCP، طلب OPTIONS أو DESCRIBE، وقراءة سطر الحالة وSDP.
+     * ده نفس اللي بيشتغل مع الكاميرات — وبيشتغل على أي جهاز فيه 554.
+     */
+    fun rtsp(ip: String, port: Int, path: String, method: String, cancel: () -> Boolean): RtspResult {
+        val p = if (path.startsWith("/")) path else "/$path"
+        val url = "rtsp://$ip:$port$p"
+        var sock: Socket? = null
         return try {
-            val uri = URL(url)
-            val sock = Socket()
-            s = sock
-            sock.connect(InetSocketAddress(uri.host, if (uri.port > 0) uri.port else 554), 2500)
-            sock.soTimeout = 3500
-            val out = DataOutputStream(sock.getOutputStream())
-            val req = "DESCRIBE $url RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: SatLiveProbe/1.0\r\nAccept: application/sdp\r\n\r\n"
+            val s = Socket()
+            sock = s
+            s.connect(InetSocketAddress(ip, port), 2500)
+            s.soTimeout = 3500
+            val out = DataOutputStream(s.getOutputStream())
+            val req = if (method == "OPTIONS") {
+                "OPTIONS $url RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: SatLiveProbe/1.3\r\n\r\n"
+            } else {
+                "DESCRIBE $url RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: SatLiveProbe/1.3\r\nAccept: application/sdp\r\n\r\n"
+            }
             out.write(req.toByteArray())
             out.flush()
-            val buf = ByteArray(2048)
-            val n = try { sock.getInputStream().read(buf) } catch (e: Exception) { -1 }
-            if (n <= 0) return StreamProbe(url, "RTSP", false, "لا يوجد رد")
+            val buf = ByteArray(8192)
+            val n = try { s.getInputStream().read(buf) } catch (e: Exception) { -1 }
+            if (n <= 0) return RtspResult(url, method, -1, false, "لا يوجد رد")
             val txt = String(buf, 0, n, Charsets.ISO_8859_1)
-            val firstLine = txt.lineSequence().firstOrNull() ?: ""
-            val ok = firstLine.contains("200")
-            StreamProbe(url, "RTSP", ok, firstLine.trim())
+            val firstLine = txt.lineSequence().firstOrNull()?.trim() ?: ""
+            val code = Regex("RTSP/1\\.0\\s+(\\d{3})").find(firstLine)?.groupValues?.get(1)?.toIntOrNull() ?: -1
+            val sdp = txt.substringAfter("\r\n\r\n", "")
+            val media = Regex("(?m)^m=(\\w+)[^\\r\\n]*").findAll(sdp).map { it.groupValues[1] }.toList()
+            val codecs = Regex("a=rtpmap:\\d+\\s+([A-Za-z0-9\\-]+)/").findAll(sdp).map { it.groupValues[1] }.distinct().toList()
+            val publicHdr = Regex("(?i)Public:\\s*([^\\r\\n]+)").find(txt)?.groupValues?.get(1)?.trim() ?: ""
+            val detail = buildString {
+                append(if (firstLine.isBlank()) "رد غير مفهوم" else firstLine.removePrefix("RTSP/1.0 ").trim())
+                if (method == "OPTIONS" && publicHdr.isNotBlank()) append(" • الطرق: ").append(publicHdr)
+                if (media.isNotEmpty()) append(" • المسارات: ").append(media.joinToString(","))
+                if (codecs.isNotEmpty()) append(" • الترميز: ").append(codecs.joinToString(","))
+                if (media.isEmpty() && codecs.isEmpty() && method == "DESCRIBE" && code in 200..299) append(" • بدون SDP")
+            }
+            RtspResult(url, method, code, code in 200..299, detail)
         } catch (e: Exception) {
-            StreamProbe(url, "RTSP", false, e.javaClass.simpleName + ": " + (e.message ?: ""))
+            RtspResult(url, method, -1, false, e.javaClass.simpleName + ": " + (e.message ?: ""))
         } finally {
-            try { s?.close() } catch (e: Exception) { }
+            try { sock?.close() } catch (e: Exception) { }
         }
     }
 
-    fun ipOf(url: String): String = try {
+    fun ipOf(url: String): String = if (url.startsWith("rtsp", true)) splitRtsp(url).first else try {
         URL(url).host
     } catch (e: Exception) {
         ""
