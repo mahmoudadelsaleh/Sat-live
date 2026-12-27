@@ -1114,7 +1114,7 @@ class MainActivity : AppCompatActivity() {
             "ريموت Qmax GX6605", "ريموت Google TV", "ذراع الألعاب",
             "ضبط الطبق", "مشاركة صور وفيديو", "تشخيص الرسيفر", "الاشتراك والتفعيل",
             "طريقة التشغيل", "عن البرنامج والمطوّر",
-            "الرسيفر والبروفايلات", "الريموت المبرمج", "خروج"
+            "الرسيفر والبروفايلات", "الريموت المبرمج", "مسح الشبكة على مراحل", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
@@ -1139,7 +1139,8 @@ class MainActivity : AppCompatActivity() {
                     16 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
                     17 -> startActivity(Intent(this, ProfileActivity::class.java))
                     18 -> startActivity(Intent(this, RemoteMapActivity::class.java))
-                    19 -> confirmExit()
+                    19 -> startActivity(Intent(this, ScanActivity::class.java))
+                    20 -> confirmExit()
                 }
             }
             .show()

@@ -42,6 +42,7 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
         <activity android:name=".DiagActivity" android:exported="false" />
+        <activity android:name=".ScanActivity" android:exported="false" />
         <activity android:name=".MediaShareActivity" android:exported="false" />
         <activity android:name=".InfoActivity" android:exported="false" />
         <activity android:name=".TvRemoteActivity" android:exported="false" />
