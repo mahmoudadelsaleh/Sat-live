@@ -30,7 +30,10 @@ data class HttpProbe(
     val first: String,
     val body: String,
     val ms: Long,
-    val ok: Boolean
+    val ok: Boolean,
+    val server: String = "",
+    val location: String = "",
+    val needsLogin: Boolean = false
 ) {
     fun line(): String = (if (ok) "✅ " else "❌ ") + method + " " + url + " → " + status +
         (if (type.isNotBlank()) " • " + type else "") + " • " + ms + "ms"
@@ -45,38 +48,48 @@ object Net {
 
     val SCAN_PORTS = intArrayOf(80, 8080, 8081, 8001, 9890, 554, 1234, 20000, 6466, 6467, 22, 23, 9090, 49000)
 
-    val API_PATHS = listOf(
-        "/json/system/version",
+    /** مسارات عائلة Sat2IP/Availink على رسيفر SP1506 — تُفحص بعد الدخول. */
+    val RECEIVER_PATHS = listOf(
+        // النظام
+        "/json/system/version", "/json/system/info", "/json/system/status",
+        "/api/system/version", "/api/system/info", "/api/channel/webversion",
+        // القنوات
         "/json/channel/current",
         "/json/channel/listrange?start=0&end=4",
         "/json/channel/listrange?start=0&end=4&service=1",
         "/json/channel/listrange?start=0&end=4&service=2",
         "/json/channel/listrange?start=0&end=4&service=0",
-        "/json/channel/list/num",
+        "/json/channel/listrange?start=0&end=4&type=1",
+        "/json/channel/listrange?start=0&end=4&type=2",
+        "/json/channel/listrange?start=0&end=4&is_radio=1",
+        "/json/channel/list/num", "/json/channel/list", "/json/channel/listradio",
+        "/json/channel/radio/list", "/json/channel/list/radio",
         "/api/channel/servicenum?operate=getservice_num",
-        "/api/channel/webversion",
-        "/json/tuner/status",
-        "/json/signal",
-        "/json/tuner/signal",
-        "/json/signal/status",
-        "/json/screenshot",
-        "/snapshot.jpg",
-        "/capture",
-        "/web/getallservices",
-        "/web/stream.m3u",
-        "/web/about",
-        "/device_desc.xml",
-        "/live/0",
-        "/1.ts",
-        "/stream",
-        "/status",
-        "/",
-        "/json",
-        "/api",
-        "/json/channel/list",
-        "/json/system/info",
-        "/json/device/info"
+        "/api/channel/servicenum?operate=getservice_list",
+        "/api/channel/servicenum?operate=getradio_num",
+        "/api/channel/switch", "/api/channel/handle/switch", "/api/channel/check/switch",
+        // الترددات والأقمار
+        "/json/tuner/status", "/json/tuner/list", "/json/tuner/info",
+        "/json/transponder/status", "/json/transponder/list",
+        "/json/satellite/list", "/json/sat/list", "/json/subs",
+        // الإشارة والجودة
+        "/json/signal", "/json/tuner/signal", "/json/signal/status", "/json/signal/quality",
+        "/json/quality", "/json/tuner/quality", "/json/lock/status", "/api/tuner/signal",
+        // اللقطة
+        "/json/screenshot", "/snapshot.jpg", "/capture", "/json/snapshot",
+        "/screenshot.png", "/screen.jpg", "/image.jpg",
+        // EPG والتسجيل
+        "/json/epg/list", "/json/epg/current", "/json/epg",
+        "/json/record/list", "/json/recording/list", "/json/record/status", "/json/pvr/list",
+        // الصوت
+        "/json/volume", "/json/volume/get", "/json/audio/volume", "/json/mute", "/api/volume",
+        // الريموت والصفحات
+        "/api/ir/power", "/api/ir/info", "/api/ir/tv_radio",
+        "/device_desc.xml", "/", "/Index.htm", "/m/Login.htm", "/status"
     )
+
+    /** مسارات خفيفة للأجهزة اللي مش رسيفر (راوتر/كاميرا/غير معروف). */
+    val LIGHT_PATHS = listOf("/", "/device_desc.xml", "/status", "/login", "/web/about")
 
     /** أشكال روابط البث اللي بنجرّبها، ومنها روابط من غير رقم قناة. */
     fun streamUrls(ip: String, port: Int): List<Pair<String, String>> = listOf(
