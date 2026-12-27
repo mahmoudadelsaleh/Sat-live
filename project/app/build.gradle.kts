@@ -11,8 +11,8 @@ android {
         applicationId = "com.mas.satlive"
         minSdk = 26
         targetSdk = 34
-        versionCode = 19
-        versionName = "1.4.9"
+        versionCode = 20
+        versionName = "1.4.10"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 

@@ -27,7 +27,11 @@ data class FoundDevice(
  * على المنافذ 80 و8080 و8001 و20000. كل نتيجة قابلة للاختيار.
  */
 object NetDiscover {
-    private val scanPorts = intArrayOf(80, 8080, 8001, 20000)
+    /**
+     * منافذ الفحص السريع. لازم تشمل بورتات البث/الواجهة اللي الرسيفرات والشاشات بتستخدمها فعلاً،
+     * وإلا الجهاز بيفضل مختفي من القائمة (رسيفر Sat2IP بيسمع على 9890 وبيبان ويب عادي مش موجود).
+     */
+    private val scanPorts = intArrayOf(80, 8080, 8001, 20000, 9890, 8009, 8000, 3000, 8060, 554)
 
     fun search(ctx: Context, onFound: (FoundDevice) -> Unit, onDone: () -> Unit) {
         val seen = java.util.Collections.synchronizedSet(HashSet<String>())
@@ -166,7 +170,7 @@ object NetDiscover {
     private fun scan(emit: (FoundDevice) -> Unit) {
         val bases = localSubnets()
         if (bases.isEmpty()) return
-        val pool = Executors.newFixedThreadPool(48)
+        val pool = Executors.newFixedThreadPool(64)
         for (base in bases) {
             for (h in 1..254) {
                 val host = "$base.$h"
@@ -193,7 +197,7 @@ object NetDiscover {
             }
         }
         pool.shutdown()
-        try { pool.awaitTermination(9, TimeUnit.SECONDS) } catch (e: Exception) { }
+        try { pool.awaitTermination(18, TimeUnit.SECONDS) } catch (e: Exception) { }
     }
 
     /** شبكات /24 المحلية (بدون بيانات الموبايل والـVPN). */

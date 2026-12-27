@@ -30,6 +30,7 @@ class ScanActivity : AppCompatActivity() {
     private lateinit var btnMain: TextView
     private lateinit var btnBack: TextView
 
+    private lateinit var manualField: android.widget.EditText
     private val hosts = LinkedHashMap<String, FoundDevice>()
     private var chosen = ""
     private val ports = ArrayList<Pair<Int, String>>()
@@ -80,8 +81,38 @@ class ScanActivity : AppCompatActivity() {
         }
         root.addView(stepsBar)
 
+        // المسار اليدوي: أول حاجة على الشاشة — اكتب IP أو IP:port وادخل على طول
+        val manualCard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(4), dp(12), dp(6))
+        }
+        manualCard.addView(TextView(this).apply {
+            text = "✏️ أو اظبط العنوان يدويًا: اكتب IP أو IP:port (مثال 192.168.1.88:9890)"
+            setTextColor(Color.parseColor("#90CAF9"))
+            textSize = 11f
+        })
+        val manualRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, 0)
+        }
+        manualField = android.widget.EditText(this).apply {
+            hint = "192.168.1.88 أو 192.168.1.88:9890"
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#78909C"))
+            textSize = 13f
+            setSingleLine()
+            setBackgroundColor(Color.parseColor("#1A1A2E"))
+            setPadding(dp(8), dp(6), dp(8), dp(6))
+            setText(store.host)
+        }
+        manualRow.addView(manualField, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { setMargins(0, 0, dp(6), 0) })
+        manualRow.addView(button("▶ ابدأ على العنوان", "#4FC3F7") { startManual(manualField.text.toString()) })
+        manualCard.addView(manualRow)
+        root.addView(manualCard)
+
         statusText = TextView(this).apply {
-            text = "اختار المرحلة الأولى: اكتشف الأجهزة اللي على الشبكة."
+            text = "اختار: اكتب عنوان يدوي فوق، أو اكتشف الأجهزة على الشبكة."
             setTextColor(Color.parseColor("#FFCC80"))
             textSize = 11.5f
             setPadding(dp(12), 0, dp(12), dp(6))
@@ -252,6 +283,41 @@ class ScanActivity : AppCompatActivity() {
                 runOnUiThread { busy = false; status("خطأ في الاكتشاف: ${e.message}"); render() }
             }
         }.start()
+    }
+
+    /**
+     * مسار يدوي: IP أو IP:port → على طول مرحلة المنافذ (أو البروتوكولات لو المنفذ مكتوب)،
+     * من غير اكتشاف ومن غير خطوة اختيار الجهاز.
+     */
+    private fun startManual(raw: String) {
+        val s = raw.trim().replace("http://", "").replace("https://", "").trimEnd('/')
+        val m = Regex("^(\\d{1,3}(?:\\.\\d{1,3}){3})(?::(\\d{1,5}))?$").find(s)
+        if (m == null) {
+            toast("اكتب عنوان صحيح زي 192.168.1.88 أو 192.168.1.88:9890")
+            return
+        }
+        val ip = m.groupValues[1]
+        val port = m.groupValues[2].toIntOrNull()?.takeIf { it in 1..65535 }
+        chosen = ip
+        hosts[ip] = FoundDevice(ip, port ?: 0, "عنوان يدوي", "manual", Protocols.CUSTOM, "من الإدخال اليدوي")
+        ports.clear()
+        findings.clear()
+        streamUrl = ""
+        ident = ""
+        family = ""
+        if (port != null) {
+            val label = NetScan.PORTS.firstOrNull { it.first == port }?.second ?: "منفذ مخصص"
+            ports.add(port to label)
+            step = 3
+            render()
+            status("بنفحص البروتوكولات على $ip:$port — ولو عايز فحص كل المنافذ ارجع خطوة واحدة")
+            runProtocols()
+        } else {
+            step = 2
+            render()
+            status("بنفحص منافذ $ip…")
+            scanPortsNow()
+        }
     }
 
     private fun chooseHost(ip: String) {
