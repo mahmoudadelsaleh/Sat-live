@@ -420,6 +420,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var padPage: GamepadPageView
     private lateinit var macroPage: MacroPageView
     private var activationPanel: ActivationPanel? = null
+    private lateinit var btnFloat: TextView
     private val pollHandler = Handler(Looper.getMainLooper())
     private var syncRunnable: Runnable? = null
     private var startupSynced = false
@@ -595,11 +596,14 @@ class MainActivity : AppCompatActivity() {
         btnRec = topBtn("⏺", 15f) { if (ScreenCaptureService.recording) stopCapture() else startCapture(true) }
         btnShot = topBtn("📷", 14f) { startCapture(false) }
         btnPip = topBtn("⧉", 16f) { enterPip() }
+        // زر الأيقونة العائمة للراديو بس — التلفزيون ليه زر التصغير ⧉
+        btnFloat = topBtn("📻", 14f) { showRadioFloat() }
+        btnFloat.visibility = View.GONE
         topBar.addView(btnListOv, topLp())
         topBar.addView(btnRec, topLp())
         topBar.addView(btnShot, topLp())
         topBar.addView(btnPip, topLp())
-        topBar.addView(topBtn("⛶", 17f) { bigView() }, topLp())
+        topBar.addView(btnFloat, topLp())
         videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.RIGHT).apply {
             topMargin = dp(2); rightMargin = dp(4)
         })
@@ -1481,30 +1485,36 @@ class MainActivity : AppCompatActivity() {
 
     private var tapCount = 0
     private var lastTapAt = 0L
+    /** الضغطة الواحدة بتتنفّذ بعد ثانية، فالضغط المزدوج ما يتحسبش ضغطة واحدة. */
     private val tapAction = Runnable {
-        if (tapCount == 2) {
-            window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            togglePlay()
-            revealPlay()
+        when (tapCount) {
+            1 -> {
+                window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                togglePlay()
+                revealPlay()
+            }
+            2 -> {
+                window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                toggleVideoBig()
+            }
         }
         tapCount = 0
     }
 
-    /** ضغطة تُظهر زر التشغيل، ضغطتان تشغيل/إيقاف، ثلاث ضغطات متتابعة قفل أو فتح اللمس. */
+    /** ضغطة: تشغيل/إيقاف بعد ثانية، ضغطتان: تكبير أو رجوع، ثلاث ضغطات: قفل أو فتح اللمس. */
     private fun onVideoTap() {
         val now = System.currentTimeMillis()
-        if (now - lastTapAt > 520) tapCount = 0
+        if (now - lastTapAt > 700) tapCount = 0
         tapCount++
         lastTapAt = now
         revealPlay()
         window.decorView.removeCallbacks(tapAction)
-        when {
-            tapCount >= 3 -> {
-                tapCount = 0
-                window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                setTouchLock(!touchLocked)
-            }
-            tapCount == 2 -> window.decorView.postDelayed(tapAction, 360)
+        if (tapCount >= 3) {
+            tapCount = 0
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+            setTouchLock(!touchLocked)
+        } else {
+            window.decorView.postDelayed(tapAction, 1000)
         }
     }
 
@@ -1710,7 +1720,6 @@ class MainActivity : AppCompatActivity() {
         pager.isUserInputEnabled = false
         if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         btnPlay.alpha = playBaseAlpha()
-        window.decorView.post { showChannelOverlay() }
     }
 
     private fun exitVideoFullscreen() {
@@ -1764,39 +1773,37 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * زر ⛶ في تاب المشاهدة: تلفزيون ← صورة داخل صورة لو الجهاز بيدعمها، وإلا تكبير المشغّل داخل التاب.
-     * راديو ← كارت المحطة العائم الصغير اللي فيه اسم المحطة وزر التشغيل.
+     * زر الأيقونة العائمة: للراديو بس. بيظهر الأيقونة فوق التطبيقات ويروح بالتطبيق للخلفية والبث شغّال.
+     * التلفزيون مالوش علاقة بالزر ده — التلفزيون ليه زر تصغير ⧉ وتكبير بالضغط المزدوج على الصورة.
      */
-    private fun bigView() {
-        if (currentPage != 1) return
-        if (fullscreen) { exitVideoFullscreen(); updateToggleLabels(); return }
-        val ch = current
-        if (ch != null && ch.idx != 0 && ch.isRadio) {
-            // الراديو: أيقونة عائمة فوق التطبيقات + التطبيق يروح للخلفية والبث يفضل شغّال
-            if (!android.provider.Settings.canDrawOverlays(this)) {
-                toast("اسمح للتطبيق يعرض الأيقونة العائمة")
-                try {
-                    startActivity(
-                        Intent(
-                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                            android.net.Uri.parse("package:$packageName")
-                        )
+    private fun showRadioFloat() {
+        val ch = current ?: return
+        if (ch.idx == 0 || !ch.isRadio) return
+        if (!android.provider.Settings.canDrawOverlays(this)) {
+            toast("اسمح للتطبيق يعرض الأيقونة العائمة")
+            try {
+                startActivity(
+                    Intent(
+                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                        android.net.Uri.parse("package:$packageName")
                     )
-                } catch (e: Exception) { }
-                return
-            }
-            if (RadioFloatService.running) {
-                RadioFloatService.stop(this)
-                toast("تم إخفاء الأيقونة العائمة")
-                return
-            }
-            RadioFloatService.start(this, ch.name.trim(), numberOf(ch).toString())
-            moveTaskToBack(true)
+                )
+            } catch (e: Exception) { }
             return
         }
-        val pipOk = Build.VERSION.SDK_INT >= 26 &&
-            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
-        if (!pipOk || !enterPip()) enterVideoFullscreen(false)
+        if (RadioFloatService.running) {
+            RadioFloatService.stop(this)
+            toast("تم إخفاء الأيقونة العائمة")
+            return
+        }
+        RadioFloatService.start(this, ch.name.trim(), numberOf(ch).toString())
+        moveTaskToBack(true)
+    }
+
+    /** ضغطتان على الفيديو: تكبير المشغّل جوه التاب، وضغطتان تانيين يرجّعوه. */
+    private fun toggleVideoBig() {
+        if (current?.isRadio == true) return
+        if (fullscreen) exitVideoFullscreen() else enterVideoFullscreen(false)
         updateToggleLabels()
     }
 
@@ -2397,6 +2404,9 @@ class MainActivity : AppCompatActivity() {
         val sub = if (ch != null && ch.idx != 0) "محطة رقم ${numberOf(ch)}" else "بث راديو مباشر"
 
         vlcLayout.visibility = if (radioNow) View.GONE else View.VISIBLE
+        // التلفزيون: زر تصغير الفيديو. الراديو: زر الأيقونة العائمة. مفيش زر بيتقاسم الاتنين.
+        if (::btnPip.isInitialized) btnPip.visibility = if (radioNow) View.GONE else View.VISIBLE
+        if (::btnFloat.isInitialized) btnFloat.visibility = if (radioNow) View.VISIBLE else View.GONE
 
         if (pipMode) {
             radioStage.visibility = View.GONE
