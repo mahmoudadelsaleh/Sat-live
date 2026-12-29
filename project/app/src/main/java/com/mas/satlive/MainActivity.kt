@@ -390,6 +390,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var vlcLayout: VLCVideoLayout
     private lateinit var videoBox: VideoWindow
     private lateinit var pageColumn: LinearLayout
+    private lateinit var remoteList: RecyclerView
+    private lateinit var tvList: RecyclerView
+    private lateinit var radioList: RecyclerView
+    private lateinit var remoteAdapter: ChannelAdapter
+    private lateinit var tvAdapter: ChannelAdapter
+    private lateinit var radioAdapter: ChannelAdapter
     private var pageViews: List<View> = emptyList()
     private lateinit var panel: LinearLayout
     private lateinit var list: RecyclerView
@@ -827,37 +833,28 @@ class MainActivity : AppCompatActivity() {
             override fun remoteVisible(): Boolean = started
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
             override fun streaming(): Boolean = viewerOpened && !stopped
-        })
+        }, compact = true)
 
         // الصفحات الأصلية دايماً موجودة. أي صفحة جديدة تفشل في البناء ما تمنعش التطبيق من الفتح.
         // الترتيب: الريموت، المشاهدة، ريموت جوجل تي في، الضبط، طريقة التشغيل، التفعيل، عن البرنامج.
-        val watchPage = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0F0E2A")) }
-        pageViews = emptyList()
-        watchPage.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
-        watchPage.addView(videoBox, FrameLayout.LayoutParams(MATCH, dp(230), Gravity.TOP))
-        videoBox.setNormalHeight(dp(230))
-        videoBox.videoLayer = vlcLayout
-        val pages = mutableListOf<View>(remotePage, watchPage)
-        val titles = mutableListOf("الريموت", "المشاهدة")
+        // أربع تابات: الريموت، مشغل الفيديو، طريقة العمل، التفعيل
+        val pages = mutableListOf<View>()
+        val titles = mutableListOf<String>()
         try {
-            tvPage = TvPageView(this); pages.add(tvPage); titles.add("ريموت جوجل تي في")
-            pages.add(buildSettingsPage()); titles.add("الضبط")
+            pages.add(buildRemoteTab()); titles.add("الريموت")
+            pages.add(buildPlayerTab()); titles.add("مشغل الفيديو")
             pages.add(ScrollView(this).apply {
                 setBackgroundColor(Color.parseColor("#0F0E2A"))
                 addView(InfoPages.help(this@MainActivity))
-            }); titles.add("طريقة التشغيل")
+            }); titles.add("طريقة العمل")
             activationPanel = ActivationPanel(this) { refreshList() }
             pages.add(ScrollView(this).apply {
                 setBackgroundColor(Color.parseColor("#0F0E2A"))
                 addView(activationPanel!!.view)
             }); titles.add("التفعيل")
-            pages.add(ScrollView(this).apply {
-                setBackgroundColor(Color.parseColor("#0F0E2A"))
-                addView(InfoPages.about(this@MainActivity) { pager.currentItem = 4 })
-            }); titles.add("عن البرنامج")
         } catch (t: Throwable) {
-            Log.e("SatLive", "تعذّر بناء صفحات التابات", t)
-            pages.clear(); pages.add(remotePage); pages.add(watchPage)
+            Log.e("SatLive", "تعذّر بناء التابات", t)
+            pages.clear(); pages.add(remotePage); pages.add(root)
             titles.clear(); titles.add("الريموت"); titles.add("المشاهدة")
         }
 
@@ -1099,7 +1096,24 @@ class MainActivity : AppCompatActivity() {
     private fun refreshList() {
         rebuildNumbers()
         adapter.submit(items(), rates, store.thresholdKbps, current?.idx ?: -1)
+        submitPanes()
         updateRadioStage()
+    }
+
+    private fun tvChannels(): List<Channel> {
+        val pin = pinned
+        return (if (pin != null && !pin.isRadio) listOf(pin) else emptyList()) + store.channels.filter { !it.isRadio }
+    }
+
+    private fun radioChannels(): List<Channel> = store.channels.filter { it.isRadio }
+
+    /** القوائم الثلاث الجديدة (تاب الريموت، وقنوات ومحطات تاب المشغل) بتتحدّث مع بعض. */
+    private fun submitPanes() {
+        if (!::tvAdapter.isInitialized) return
+        val cur = current?.idx ?: -1
+        tvAdapter.submit(tvChannels(), rates, store.thresholdKbps, cur)
+        radioAdapter.submit(radioChannels(), rates, store.thresholdKbps, cur)
+        remoteAdapter.submit(if (typeFilter == 1) radioChannels() else tvChannels(), rates, store.thresholdKbps, cur)
     }
 
     private fun copyText(t: String) {
@@ -1187,7 +1201,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (pos == 0 || pos == 1) startSyncPoll() else stopSyncPoll()
         if (pos == 2 && ::tvPage.isInitialized) tvPage.onShown()
-        if (pos == 5) activationPanel?.refresh()
+        if (pos == 3) activationPanel?.refresh()
         applyOrientationForPage()
     }
 
@@ -1289,6 +1303,150 @@ class MainActivity : AppCompatActivity() {
     private fun stopSyncPoll() {
         syncRunnable?.let { pollHandler.removeCallbacks(it) }
         syncRunnable = null
+    }
+
+    // ───── التابات الأربعة الجديدة ─────
+
+    /** تاب الريموت: ريموت حقيقي على اليمين، وعلى الشمال أيقونتان 📺 📻 فوق قائمة القنوات أو المحطات. */
+    private fun buildRemoteTab(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        row.addView(remotePage, LinearLayout.LayoutParams(0, MATCH, 1.2f))
+        val left = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val icons = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        icons.addView(fetchIcon("📺") {
+            typeFilter = 0
+            updateTypeBtns()
+            refreshList()
+            importFromReceiver(0)
+        }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        icons.addView(fetchIcon("📻") {
+            typeFilter = 1
+            updateTypeBtns()
+            refreshList()
+            importFromReceiver(1)
+        }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        left.addView(icons, LinearLayout.LayoutParams(MATCH, WRAP))
+        remoteAdapter = ChannelAdapter()
+        remoteList = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = this@MainActivity.remoteAdapter
+        }
+        left.addView(remoteList, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        row.addView(left, LinearLayout.LayoutParams(0, MATCH, 1f))
+        return row
+    }
+
+    /** أيقونة جلب مجسّمة: 📺 للقنوات، 📻 للمحطات. */
+    private fun fetchIcon(label: String, a: () -> Unit): TextView = TextView(this).apply {
+        text = label; textSize = 22f; gravity = Gravity.CENTER
+        background = UiKit.keyBg(this@MainActivity, Color.parseColor("#2A2C46"), Color.parseColor("#FF9800"), false, 14)
+        elevation = dp(3).toFloat()
+        isClickable = true
+        setPadding(dp(2), dp(10), dp(2), dp(10))
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            Clicks.tick(this@MainActivity)
+            a()
+        }
+    }
+
+    /**
+     * تاب مشغل الفيديو: النافذة ٣٥٪ من الأعلى، وتحتها شريط تحكّم في النافذة بس،
+     * والباقي مقسوم مستطيلين: قنوات التلفزيون ومحطات الراديو.
+     */
+    private fun buildPlayerTab(): View {
+        val videoH = (resources.displayMetrics.heightPixels * 35) / 100
+        val page = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0F0E2A")) }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        col.addView(View(this), LinearLayout.LayoutParams(MATCH, videoH))
+        col.addView(buildWindowControls(), LinearLayout.LayoutParams(MATCH, WRAP))
+        tvAdapter = ChannelAdapter()
+        radioAdapter = ChannelAdapter()
+        tvList = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = this@MainActivity.tvAdapter
+        }
+        radioList = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = this@MainActivity.radioAdapter
+        }
+        val panes = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        panes.addView(listPane("📺 القنوات", tvList), LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        panes.addView(listPane("📻 المحطات", radioList), LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+        col.addView(panes, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        page.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+        page.addView(videoBox, FrameLayout.LayoutParams(MATCH, videoH, Gravity.TOP))
+        videoBox.setNormalHeight(videoH)
+        videoBox.videoLayer = vlcLayout
+        return page
+    }
+
+    private fun listPane(title: String, rv: RecyclerView): View {
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#1A1B30"), Color.parseColor("#101124"), Color.parseColor("#3A3C58"), false, 12)
+            setPadding(dp(2), dp(2), dp(2), dp(2))
+        }
+        box.addView(TextView(this).apply {
+            text = title; textSize = 12f; setTextColor(Color.parseColor("#FF9800"))
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(4))
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        box.addView(rv, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        return box
+    }
+
+    /** شريط تحكّم نافذة الفيديو بس: تشغيل/إيقاف، تكبير، لف، مقياس الصورة، صورة داخل صورة، السابق/التالي، البفر. */
+    private fun buildWindowControls(): View {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(4), dp(3), dp(4), dp(3))
+        }
+        fun btn(label: String, a: () -> Unit): TextView = TextView(this).apply {
+            text = label; textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            background = UiKit.keyBg(this@MainActivity, Color.parseColor("#2A2C46"), Color.parseColor("#FF9800"), false, 12)
+            elevation = dp(3).toFloat()
+            isClickable = true
+            setPadding(dp(2), dp(9), dp(2), dp(9))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                Clicks.tick(this@MainActivity)
+                a()
+            }
+        }
+        val items: List<Pair<String, () -> Unit>> = listOf(
+            "⏯" to { togglePlay(); revealPlay() },
+            "⛶" to { toggleFullscreen() },
+            "⟳" to { videoBox.toggleRotate(); fullscreen = videoBox.state != VideoWindow.State.NORMAL },
+            "◫" to { cycleScale() },
+            "⧉" to { enterPip() },
+            "‹" to { step(-1) },
+            "›" to { step(1) },
+            "بفر+" to { bumpBuffer() }
+        )
+        for (item in items) {
+            row.addView(btn(item.first) { item.second() }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+        return row
     }
 
     private fun showMenu() {

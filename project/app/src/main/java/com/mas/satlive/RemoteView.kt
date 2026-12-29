@@ -59,7 +59,12 @@ class FitSquare(ctx: Context) : FrameLayout(ctx) {
  * صفحة الريموت: ريموت كامل على شكل الأصلي يتكيّف مع ارتفاع الشاشة بلا تمرير،
  * ولوحة جانبية بمعلومات القناة الحالية (اسم، رقم، تردد، قمر، شعار) وتقدير مستوى الصوت.
  */
-class RemoteView(private val act: AppCompatActivity, private val host: Host) : FrameLayout(act) {
+class RemoteView(
+    private val act: AppCompatActivity,
+    private val host: Host,
+    /** تاب الريموت الجديد: ريموت لوحده بعرض النص، ومعلومات القناة مخفية (مكانها بقى قائمة القنوات). */
+    private val compact: Boolean = false
+) : FrameLayout(act) {
     interface Host {
         fun requestLogo(name: String)
         fun remoteVisible(): Boolean
@@ -179,8 +184,10 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, 1.12f))
-        root.addView(buildInfo(), LinearLayout.LayoutParams(0, MATCH, 0.98f).apply { marginStart = dp(6) })
+        val info = buildInfo()
+        if (compact) info.visibility = View.GONE
+        root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, if (compact) 1f else 1.12f))
+        root.addView(info, LinearLayout.LayoutParams(0, MATCH, if (compact) 0f else 0.98f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         applyCurrent(lastCur)
         setVol(store.volEst)
