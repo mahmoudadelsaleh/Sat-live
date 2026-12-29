@@ -608,6 +608,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnRec, topLp())
         topBar.addView(btnShot, topLp())
         topBar.addView(btnPip, topLp())
+        topBar.addView(topBtn("⛶", 17f) { toggleFullscreen() }, topLp())
         topBar.addView(btnFloat, topLp())
         videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.RIGHT).apply {
             topMargin = dp(2); rightMargin = dp(4)
@@ -1491,36 +1492,30 @@ class MainActivity : AppCompatActivity() {
 
     private var tapCount = 0
     private var lastTapAt = 0L
-    /** الضغطة الواحدة بتتنفّذ بعد ثانية، فالضغط المزدوج ما يتحسبش ضغطة واحدة. */
     private val tapAction = Runnable {
-        when (tapCount) {
-            1 -> {
-                window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                togglePlay()
-                revealPlay()
-            }
-            2 -> {
-                window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                toggleVideoBig()
-            }
+        if (tapCount == 2) {
+            window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            togglePlay()
+            revealPlay()
         }
         tapCount = 0
     }
 
-    /** ضغطة: تشغيل/إيقاف بعد ثانية، ضغطتان: تكبير أو رجوع، ثلاث ضغطات: قفل أو فتح اللمس. */
+    /** ضغطة تُظهر زر التشغيل، ضغطتان تشغيل/إيقاف، ثلاث ضغطات متتابعة قفل أو فتح اللمس. */
     private fun onVideoTap() {
         val now = System.currentTimeMillis()
-        if (now - lastTapAt > 700) tapCount = 0
+        if (now - lastTapAt > 520) tapCount = 0
         tapCount++
         lastTapAt = now
         revealPlay()
         window.decorView.removeCallbacks(tapAction)
-        if (tapCount >= 3) {
-            tapCount = 0
-            window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-            setTouchLock(!touchLocked)
-        } else {
-            window.decorView.postDelayed(tapAction, 1000)
+        when {
+            tapCount >= 3 -> {
+                tapCount = 0
+                window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                setTouchLock(!touchLocked)
+            }
+            tapCount == 2 -> window.decorView.postDelayed(tapAction, 360)
         }
     }
 
@@ -1708,14 +1703,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * تكبير مشغّل الفيديو جوه تاب المشاهدة بس. مفيش ملء شاشة للتطبيق، ومفيش تاب أو ريموت بيكبر،
-     * ومفيش تغيير اتجاه — اللي بيكبر هو صندوق الفيديو نفسه والمساحة اللي حواليه بتفضى.
-     */
+    /** ملء الشاشة لعرض القناة: نخفي كل ما حول الفيديو ونكبّره دون نقل نافذته (نقلها كان يسبب شاشة سوداء). */
     private fun enterVideoFullscreen(forceLandscape: Boolean) {
         if (fullscreen || pipMode) return
-        if (currentPage != 1) return
         fullscreen = true
+        header.visibility = View.GONE
+        tabs.visibility = View.GONE
         panel.visibility = View.GONE
         chipsBar.visibility = View.GONE
         typeBar.visibility = View.GONE
@@ -1724,8 +1717,13 @@ class MainActivity : AppCompatActivity() {
         btnPrevOv.visibility = View.VISIBLE
         btnNextOv.visibility = View.VISIBLE
         pager.isUserInputEnabled = false
+        // ملاحظة: الأصل كان بيخفّي تاب الريموت (GONE). مع سبع تابات ده بيزحزح الشريط،
+        // فسايبين باقي التابات في حالها — ده التغيير الوحيد في شاشة المشاهدة الأصلية.
+        setBars(false)
         if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         btnPlay.alpha = playBaseAlpha()
+        // ٧) في العرض الأفقي الكامل تظهر قائمة القنوات الشفافة، وتُغلق بعد الاختيار
+        window.decorView.post { showChannelOverlay() }
     }
 
     private fun exitVideoFullscreen() {
@@ -1764,7 +1762,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleFullscreen() {
-        // الشاشة الكاملة للفيديو بس: لو إحنا مش على تاب المشاهدة ما نعملش حاجة
         if (!fullscreen && currentPage != 1) return
         if (fullscreen) {
             exitVideoFullscreen()
@@ -1823,13 +1820,6 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: Exception) { }
             }
         }, 400)
-    }
-
-    /** ضغطتان على الفيديو: تكبير المشغّل جوه التاب، وضغطتان تانيين يرجّعوه. */
-    private fun toggleVideoBig() {
-        if (current?.isRadio == true) return
-        if (fullscreen) exitVideoFullscreen() else enterVideoFullscreen(false)
-        updateToggleLabels()
     }
 
     private val bufRestart = Runnable { if (started) current?.let { startStream(it) } }
