@@ -136,12 +136,12 @@ class RadioFloatService : Service() {
                 this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val n: Notification = if (Build.VERSION.SDK_INT >= 26) {
+            val builder: Notification.Builder = if (Build.VERSION.SDK_INT >= 26) {
                 Notification.Builder(this, CHANNEL_ID)
             } else {
-                @Suppress("DEPRECATION")
                 Notification.Builder(this)
             }
+            val n: Notification = builder
                 .setContentTitle("سات لايف — البث شغّال")
                 .setContentText("اضغط للرجوع للتطبيق")
                 .setSmallIcon(android.R.drawable.ic_media_play)
