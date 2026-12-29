@@ -52,6 +52,18 @@ jobs:
           path: project/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
 
+      # نسخة خفيفة (arm64 فقط، R8 + تصغير موارد) للتحميل اليدوي
+      - name: Build slim APK
+        working-directory: project
+        run: gradle assembleSlim --no-daemon --stacktrace
+
+      - name: Upload slim APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SatLive-${{ steps.ver.outputs.v }}-slim-arm64-${{ github.run_number }}
+          path: project/app/build/outputs/apk/slim/*.apk
+          if-no-files-found: error
+
       # تطبيق الفحص SatLive Probe: موديول مستقل جوه نفس المشروع
       - name: Build SatLive Probe
         working-directory: project
