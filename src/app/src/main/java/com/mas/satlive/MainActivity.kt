@@ -368,6 +368,8 @@ class MainActivity : AppCompatActivity() {
     private var tvTp = -1
     private var sameTpOnly = false
     @Volatile private var switchToken = 0
+    @Volatile private var switching = false
+    @Volatile private var lastSwitchAt = 0L
     private val rxExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
     private val handler = Handler(Looper.getMainLooper())
@@ -877,7 +879,8 @@ class MainActivity : AppCompatActivity() {
         val ch = allChannels().firstOrNull {
             (it.id >= 0 && it.id == cur.id) || norm(it.name) == norm(cur.name)
         }
-        if (ch != null && ch.idx != current?.idx) {
+        val settled = !switching && System.currentTimeMillis() - lastSwitchAt > 2500
+        if (settled && ch != null && ch.idx != current?.idx) {
             current = ch
             store.lastIdx = ch.idx
             refreshList()
@@ -987,8 +990,10 @@ class MainActivity : AppCompatActivity() {
         if (userPick && ch.idx != 0) {
             if (store.syncReceiver) {
                 val token = ++switchToken
+                switching = true
                 rxExec.execute {
                     val api = ReceiverApi.shared(this)
+                    try {
                     // طلب تبديل واحد مباشر أسرع بكتير من ضغط أرقام القناة، ولو الرسيفر رفضه نرجع للأرقام.
                     val direct = try { api.switchChannel(ch).ok } catch (e: Exception) { false }
                     var ok = direct
@@ -1005,6 +1010,10 @@ class MainActivity : AppCompatActivity() {
                     }
                     if (ok) {
                         runOnUiThread { if (ch.tp >= 0) tvTp = ch.tp; refreshList(); remotePage.refreshNow() }
+                    }
+                    } finally {
+                        lastSwitchAt = System.currentTimeMillis()
+                        switching = false
                     }
                 }
             } else if (ch.tp >= 0 && tvTp >= 0 && ch.tp != tvTp) {
@@ -1294,6 +1303,8 @@ class MainActivity : AppCompatActivity() {
         ll.addView(cbIds)
         val cbSync = CheckBox(this).apply { text = "تغيير القناة في الرسيفر عند اختيارها"; isChecked = store.syncReceiver }
         ll.addView(cbSync)
+        val cbRadio = CheckBox(this).apply { text = "تشغيل محطة الراديو تلقائياً عند فتح التطبيق"; isChecked = store.autoRadio }
+        ll.addView(cbRadio)
         val cbOk = CheckBox(this).apply { text = "إرسال OK بعد رقم القناة"; isChecked = store.okAfterDigits }
         ll.addView(cbOk)
         val cbSw = CheckBox(this).apply { text = "فك الترميز برمجياً (جرّبه إذا تقطعت الصورة)"; isChecked = store.swDecode }
@@ -1342,6 +1353,7 @@ class MainActivity : AppCompatActivity() {
                 store.webHttps = cbHttps.isChecked
                 store.useIds = cbIds.isChecked
                 store.syncReceiver = cbSync.isChecked
+                store.autoRadio = cbRadio.isChecked
                 store.okAfterDigits = cbOk.isChecked
                 store.swDecode = cbSw.isChecked
                 store.clockFix = cbClk.isChecked
