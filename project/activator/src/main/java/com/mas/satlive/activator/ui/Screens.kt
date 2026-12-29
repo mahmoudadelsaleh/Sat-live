@@ -255,7 +255,7 @@ private fun GeneratorScreen() {
     var device by remember { mutableStateOf("") }
     var planId by remember { mutableStateOf(1) }
     var viewing by remember { mutableStateOf(true) }
-    var daysText by remember { mutableStateOf("2") }
+    var daysText by remember { mutableStateOf("7") }
     var error by remember { mutableStateOf<String?>(null) }
     var result by remember { mutableStateOf<ResultUi?>(null) }
     var history by remember { mutableStateOf(History.load(ctx)) }
@@ -292,7 +292,11 @@ private fun GeneratorScreen() {
             planName = plan.name,
             device = CodeGen.formatDeviceCode(dev),
             days = days,
-            expiry = if (expiry == null) "دائم" else dateFmt.format(Date(expiry)),
+            expiry = when {
+                plan.id == 9 -> "يُضاف على المتبقي"
+                expiry == null -> "دائم"
+                else -> dateFmt.format(Date(expiry))
+            },
             price = plan.price
         )
         History.add(
