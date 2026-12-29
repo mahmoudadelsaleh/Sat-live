@@ -49,7 +49,9 @@ class VideoWindow(ctx: Context) : FrameLayout(ctx) {
         val lp = layoutParams ?: return
         lp.height = if (state == State.NORMAL) normalHeight else LayoutParams.MATCH_PARENT
         lp.width = LayoutParams.MATCH_PARENT
+        if (lp is LayoutParams) lp.gravity = android.view.Gravity.TOP or android.view.Gravity.START
         layoutParams = lp
+        requestLayout()
         val layer = videoLayer
         if (layer != null) {
             layer.rotation = if (state == State.ROTATED) 90f else 0f

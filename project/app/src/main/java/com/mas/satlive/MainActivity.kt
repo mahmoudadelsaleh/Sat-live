@@ -389,6 +389,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var player: MediaPlayer
     private lateinit var vlcLayout: VLCVideoLayout
     private lateinit var videoBox: VideoWindow
+    private lateinit var pageColumn: LinearLayout
     private lateinit var panel: LinearLayout
     private lateinit var list: RecyclerView
     private lateinit var spinner: ProgressBar
@@ -556,6 +557,7 @@ class MainActivity : AppCompatActivity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             keepScreenOn = true
         }
+        pageColumn = root
 
         // الفيديو
         // نافذة الفيديو مكوّن مستقل: ليها حالتها وأبعادها، والتاب مجرد حاوية
@@ -2612,8 +2614,10 @@ class MainActivity : AppCompatActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         pipMode = isInPictureInPictureMode
         if (isInPictureInPictureMode) {
-            // في صورة داخل صورة: الفيديو بس. مفيش قائمة ولا أزرار ولا أي عنصر فوق الصورة
+            // في صورة داخل صورة: نافذة الفيديو بس. نروح لصفحة المشاهدة ونخفي كل حاجة تانية
+            pager.goTo(1, false)
             header.visibility = View.GONE
+            if (::pageColumn.isInitialized) pageColumn.visibility = View.GONE
             tabs.visibility = View.GONE
             panel.visibility = View.GONE
             chipsBar.visibility = View.GONE
@@ -2633,6 +2637,7 @@ class MainActivity : AppCompatActivity() {
             // في وضع الراديو بيظهر كارت المحطة بدل آخر صورة تلفزيون
             updateRadioStage()
         } else {
+            if (::pageColumn.isInitialized) pageColumn.visibility = View.VISIBLE
             topBar.visibility = View.VISIBLE
             btnAspect.visibility = View.VISIBLE
             nowPlaying.visibility = View.VISIBLE

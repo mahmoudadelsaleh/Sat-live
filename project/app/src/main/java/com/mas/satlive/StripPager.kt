@@ -31,6 +31,8 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
     private val snapTask = Runnable { snapToNearest() }
 
     init {
+        // مفيش استرجاع لموضع الشريط: التطبيق بيفتح على الصفحة ٠ دايماً
+        isSaveEnabled = false
         isHorizontalScrollBarEnabled = false
         isFillViewport = true
         overScrollMode = OVER_SCROLL_NEVER
@@ -112,6 +114,11 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
     }
 
     /** بلا قصور: الشريط بيستقر على أقرب صفحة بدل ما يكمل لنص الصفحة التالية. */
+    override fun onRestoreInstanceState(state: android.os.Parcelable?) {
+        // بنتجاهل أي موضع محفوظ من النظام تماماً: التطبيق بيفتح على الصفحة ٠
+        if (width > 0) scrollTo(pageX(cur), 0)
+    }
+
     override fun fling(velocityX: Int) {
         // مقصود: السحب يتحرك بالإصبع بس، والاستقرار بيحصل عند الرفع
     }
