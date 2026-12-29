@@ -1,7 +1,8 @@
 name: Build Android APK
 
 on:
-  push:
+  # البناء بقى من project/ في build-apk.yml، فالملف ده ما بيبنيش تلقائياً على push
+  # push:
   workflow_dispatch:
 
 permissions:

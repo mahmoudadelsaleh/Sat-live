@@ -5,7 +5,7 @@ name: Build SatLive APK
 
 on:
   push:
-    branches: [instinct/fixes-1.4.1]
+    branches: [instinct/fixes-1.4.1, instinct/v2]
   workflow_dispatch:
 
 permissions:
