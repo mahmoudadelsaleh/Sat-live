@@ -27,16 +27,6 @@ android {
 
     buildTypes {
         release { isMinifyEnabled = false }
-        // نسخة خفيفة للتحميل اليدوي: معمارية واحدة، تصغير كود وموارد، وتوقيع مفتاح الديبج
-        // عشان تتثبت فوق نسخة 1.5.x من غير إزالة.
-        create("slim") {
-            initWith(getByName("release"))
-            signingConfig = signingConfigs.getByName("debug")
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            isDebuggable = false
-        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -44,10 +34,6 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     packaging {
-        // ضغط المكتبات الأصلية جوه الـAPK: libvlc لوحده 43 ميجا غير مضغوط، وبيتضغط لحوالي 19 ميجا.
-        jniLibs {
-            useLegacyPackaging = true
-        }
         resources {
             excludes += setOf(
                 "META-INF/versions/9/OSGI-INF/MANIFEST.MF",
@@ -66,10 +52,4 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     // لو فشل تحميل هذا الإصدار جرّب 3.5.1
     implementation("org.videolan.android:libvlc-all:3.6.0")
-}
-
-androidComponents {
-    onVariants(selector().withBuildType("slim")) { variant ->
-        variant.ndk?.abiFilters?.add("arm64-v8a")
-    }
 }
