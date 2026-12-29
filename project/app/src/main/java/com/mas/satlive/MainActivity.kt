@@ -91,7 +91,11 @@ class Store(ctx: Context) {
 
     var host: String
         get() = s("host", "192.168.1.88")
-        set(v) { ps("host", v.trim()) }
+        set(v) {
+            ps("host", v.trim())
+            // البروفايل النشط يمشي ورا العنوان الجديد، وإلا الروابط تفضل على القديم
+            Profiles.syncHost(app, v.trim())
+        }
     var streamPort: Int
         get() = i("sport", 9891)
         set(v) { pi("sport", v) }
@@ -301,7 +305,8 @@ class Store(ctx: Context) {
      */
     fun url(ch: Channel): String {
         val prof = Profiles.active(app)
-        if (prof != null && prof.template.isNotBlank() && prof.host.isNotBlank()) return Profiles.buildUrl(prof, ch)
+        // القالب بيحدد شكل الرابط بس؛ العنوان بيتقرأ من إعدادات الرسيفر في لحظة الاستخدام
+        if (prof != null && prof.template.isNotBlank()) return Profiles.buildUrl(prof.copy(host = host), ch)
         return url(if (ch.id >= 0) ch.id else ch.idx)
     }
 

@@ -119,6 +119,24 @@ object Profiles {
         prefs(ctx).edit().putString("active", id).apply()
     }
 
+    /**
+     * آيبي الرسيفر هو المصدر الوحيد للعنوان: أي تغيير في الشبكة أو في آيبي الرسيفر بيتحدّث
+     * في البروفايل النشط فوراً، فما يفضلش أي رابط بث أو تحكّم معلّق على العنوان القديم.
+     */
+    fun syncHost(ctx: Context, host: String) {
+        val h = host.trim()
+        if (h.isEmpty()) return
+        try {
+            val cur = active(ctx) ?: return
+            if (cur.host == h) return
+            val all = list(ctx)
+            val i = all.indexOfFirst { it.id == cur.id }
+            if (i < 0) return
+            all[i] = all[i].copy(host = h)
+            save(ctx, all)
+        } catch (e: Exception) { }
+    }
+
     fun active(ctx: Context): ReceiverProfile? {
         val l = list(ctx)
         val id = activeId(ctx)
