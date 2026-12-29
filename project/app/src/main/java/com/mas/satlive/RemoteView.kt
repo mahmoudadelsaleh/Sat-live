@@ -562,6 +562,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private fun attach(v: View, name: String, repeat: Boolean) {
         v.setOnClickListener {
             v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            Clicks.tick(act)
             send(name)
         }
         v.setOnTouchListener { view, e ->

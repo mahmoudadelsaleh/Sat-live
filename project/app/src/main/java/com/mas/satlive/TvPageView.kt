@@ -9,7 +9,6 @@ import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -40,14 +39,14 @@ class TvPageView(private val act: AppCompatActivity) : FrameLayout(act) {
         if (etIp.text.isNotBlank() && !client.ready) connect()
     }
 
-    private fun key(label: String, code: Int, base: Int = Pad.KEY): TextView =
-        Pad.key(act, label, 13f, base) { client.key(code) }
+    private fun keyF(label: String, code: Int, base: Int = Pad.KEY): TextView =
+        Pad.key(act, label, 13f, base, minH = 0) { client.key(code) }
 
     private fun build() {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = android.view.View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(10), dp(8), dp(10), dp(16))
+            setPadding(dp(8), dp(6), dp(8), dp(8))
         }
         col.addView(Pad.title(act, "ريموت التلفزيون (Google TV)"))
 
@@ -67,51 +66,40 @@ class TvPageView(private val act: AppCompatActivity) : FrameLayout(act) {
         tvStatus.text = client.state
         col.addView(tvStatus, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        col.addView(
-            Pad.row(act, 52,
-                key("⏻", 26, Color.parseColor("#B71C1C")) to 1f,
-                key("INPUT", 178) to 1.3f,
-                key("⚙", 176) to 1f,
-                key("🔍", 84) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(Pad.row(act, 52, null to 1f, key("▲", 19) to 1.3f, null to 1f), LinearLayout.LayoutParams(MATCH, WRAP))
-        col.addView(
-            Pad.row(act, 52, key("◀", 21) to 1f, key("OK", 23, Color.parseColor("#E65100")) to 1.3f, key("▶", 22) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(Pad.row(act, 52, null to 1f, key("▼", 20) to 1.3f, null to 1f), LinearLayout.LayoutParams(MATCH, WRAP))
-        col.addView(
-            Pad.row(act, 52, key("رجوع", 4) to 1f, key("الرئيسية", 3) to 1f, key("قائمة", 82) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(
-            Pad.row(act, 52, key("VOL −", 25) to 1f, key("MUTE", 164) to 1f, key("VOL +", 24) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(
-            Pad.row(act, 52, key("CH −", 167) to 1f, key("CH +", 166) to 1f, key("TV", 170) to 1f, key("GUIDE", 172) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(
-            Pad.row(act, 52, key("⏪", 89) to 1f, key("▶❚❚", 85) to 1f, key("⏩", 90) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(
-            Pad.row(act, 52, key("⏮", 88) to 1f, key("■", 86) to 1f, key("⏭", 87) to 1f),
-            LinearLayout.LayoutParams(MATCH, WRAP)
-        )
-        col.addView(Pad.text(act, "أول مرة: اضغط «إقران» فيظهر كود من ٦ خانات على التلفاز، اكتبه هنا.", 12f, Color.GRAY)
-            .apply { setPadding(0, dp(12), 0, 0) }, LinearLayout.LayoutParams(MATCH, WRAP))
+        // كل الصفوف تاخد ارتفاعها من المساحة المتبقية: الريموت يظهر كامل بلا تمرير.
+        val keys = LinearLayout(act).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = android.view.View.LAYOUT_DIRECTION_LTR
+        }
+        fun row(vararg cells: Pair<android.view.View?, Float>) {
+            keys.addView(Pad.rowW(act, *cells), LinearLayout.LayoutParams(MATCH, 0, 1f))
+        }
+        row(keyF("⏻", 26, Color.parseColor("#B71C1C")) to 1f, keyF("INPUT", 178) to 1.3f,
+            keyF("⚙", 176) to 1f, keyF("🔍", 84) to 1f)
+        row(null to 1f, keyF("▲", 19) to 1.3f, null to 1f)
+        row(keyF("◀", 21) to 1f, keyF("OK", 23, Color.parseColor("#E65100")) to 1.3f, keyF("▶", 22) to 1f)
+        row(null to 1f, keyF("▼", 20) to 1.3f, null to 1f)
+        row(keyF("رجوع", 4) to 1f, keyF("الرئيسية", 3) to 1f, keyF("قائمة", 82) to 1f)
+        row(keyF("VOL −", 25) to 1f, keyF("MUTE", 164) to 1f, keyF("VOL +", 24) to 1f)
+        row(keyF("CH −", 167) to 1f, keyF("CH +", 166) to 1f, keyF("TV", 170) to 1f, keyF("GUIDE", 172) to 1f)
+        row(keyF("⏪", 89) to 1f, keyF("▶❚❚", 85) to 1f, keyF("⏩", 90) to 1f)
+        row(keyF("⏮", 88) to 1f, keyF("■", 86) to 1f, keyF("⏭", 87) to 1f)
+        col.addView(keys, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
-        addView(ScrollView(act).apply { addView(col) }, LayoutParams(MATCH, MATCH))
+        addView(col, LayoutParams(MATCH, MATCH))
     }
 
     private fun button(label: String, a: () -> Unit): TextView =
         Pad.text(act, label, 12f, Color.WHITE, true).apply {
             background = UiKit.keyBg(act, Color.parseColor("#262840"), Pad.ACCENT, false, 18)
             setPadding(dp(2), dp(10), dp(2), dp(10))
-            setOnClickListener { a() }
+            elevation = dp(3).toFloat()
+            isClickable = true
+            setOnClickListener {
+                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                Clicks.tick(act)
+                a()
+            }
         }
 
     private fun host(): String = etIp.text.toString().trim()

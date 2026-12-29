@@ -419,6 +419,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var gxPage: GxPageView
     private lateinit var padPage: GamepadPageView
     private lateinit var macroPage: MacroPageView
+    private var activationPanel: ActivationPanel? = null
     private val pollHandler = Handler(Looper.getMainLooper())
     private var syncRunnable: Runnable? = null
     private var startupSynced = false
@@ -585,6 +586,7 @@ class MainActivity : AppCompatActivity() {
                 Color.parseColor("#66FFFFFF"), false, 18)
             setOnClickListener {
                 performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                Clicks.tick(this@MainActivity)
                 a()
             }
         }
@@ -597,7 +599,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnRec, topLp())
         topBar.addView(btnShot, topLp())
         topBar.addView(btnPip, topLp())
-        topBar.addView(topBtn("⛶", 17f) { toggleFullscreen() }, topLp())
+        topBar.addView(topBtn("⛶", 17f) { bigView() }, topLp())
         videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.RIGHT).apply {
             topMargin = dp(2); rightMargin = dp(4)
         })
@@ -806,35 +808,67 @@ class MainActivity : AppCompatActivity() {
         })
 
         // الصفحات الأصلية دايماً موجودة. أي صفحة جديدة تفشل في البناء ما تمنعش التطبيق من الفتح.
+        // الترتيب: الريموت، المشاهدة، ريموت جوجل تي في، الضبط، طريقة التشغيل، التفعيل، عن البرنامج.
         val pages = mutableListOf<View>(remotePage, root)
         val titles = mutableListOf("الريموت", "المشاهدة")
         try {
-            tvPage = TvPageView(this); pages.add(tvPage); titles.add("التلفزيون")
-            gxPage = GxPageView(this); pages.add(gxPage); titles.add("GX")
-            padPage = GamepadPageView(this); pages.add(padPage); titles.add("الألعاب")
-            macroPage = MacroPageView(this); pages.add(macroPage); titles.add("المبرمج")
+            tvPage = TvPageView(this); pages.add(tvPage); titles.add("ريموت جوجل تي في")
+            pages.add(buildSettingsPage()); titles.add("الضبط")
+            pages.add(ScrollView(this).apply {
+                setBackgroundColor(Color.parseColor("#0F0E2A"))
+                addView(InfoPages.help(this@MainActivity))
+            }); titles.add("طريقة التشغيل")
+            activationPanel = ActivationPanel(this) { refreshList() }
+            pages.add(ScrollView(this).apply {
+                setBackgroundColor(Color.parseColor("#0F0E2A"))
+                addView(activationPanel!!.view)
+            }); titles.add("التفعيل")
+            pages.add(ScrollView(this).apply {
+                setBackgroundColor(Color.parseColor("#0F0E2A"))
+                addView(InfoPages.about(this@MainActivity) { pager.currentItem = 4 })
+            }); titles.add("عن البرنامج")
         } catch (t: Throwable) {
-            Log.e("SatLive", "تعذّر بناء صفحات الريموتات الجديدة", t)
+            Log.e("SatLive", "تعذّر بناء صفحات التابات", t)
             pages.clear(); pages.add(remotePage); pages.add(root)
             titles.clear(); titles.add("الريموت"); titles.add("المشاهدة")
         }
 
-        // كل التابات ظاهرة في صف واحد بعرض متساوٍ، مش شريط بيتسحب ويخفي بعضها.
+        // كل التابات ظاهرة بعرض متساوٍ، مش شريط بيتسحب ويخفي بعضها. صفّين في شريط واحد
+        // تحت الصفحات، فكل ريموت ياخد المساحة اللي فوق الشريط كاملة.
         tabs = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(4))
+            orientation = LinearLayout.VERTICAL
+            setPadding(0, dp(2), 0, dp(4))
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         tabViews = titles.mapIndexed { i, title ->
             TextView(this).apply {
-                text = title; textSize = 12.5f; typeface = Typeface.DEFAULT_BOLD
+                text = title; textSize = 11f; typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setPadding(dp(2), dp(9), dp(2), dp(9))
-                setOnClickListener { pager.currentItem = i }
+                maxLines = 2
+                minHeight = dp(40)
+                setPadding(dp(2), dp(4), dp(2), dp(4))
+                background = UiKit.keyBg(this@MainActivity, Color.parseColor("#2A2C46"), Color.parseColor("#FF9800"), false, 10)
+                elevation = dp(2).toFloat()
+                isClickable = true
+                setOnClickListener {
+                    Clicks.tick(this@MainActivity)
+                    pager.currentItem = i
+                }
             }
         }
-        for (t in tabViews) tabs.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+        val tabRow1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val tabRow2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        for ((i, t) in tabViews.withIndex()) {
+            (if (i < 4) tabRow1 else tabRow2).addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+        }
+        tabs.addView(tabRow1, LinearLayout.LayoutParams(MATCH, WRAP))
+        if (tabRow2.childCount > 0) tabs.addView(tabRow2, LinearLayout.LayoutParams(MATCH, WRAP))
 
         pager = StripPager(this, pages)
         pager.onPageChanged = { pos -> onPageChanged(pos) }
@@ -851,8 +885,8 @@ class MainActivity : AppCompatActivity() {
             keepScreenOn = true
         }
         all.addView(header, LinearLayout.LayoutParams(MATCH, WRAP))
-        all.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
         all.addView(pager, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        all.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
         setContentView(all)
         selectTab(0)
 
@@ -1049,6 +1083,8 @@ class MainActivity : AppCompatActivity() {
                     toast("تم اكتشاف الرسيفر: ${found.host}")
                     if (started && !scanning) current?.let { play(it) }
                     refreshTvInfo()
+                    // تغيّر آيبي الرسيفر: البث الحالي لازم يتعاد على العنوان الجديد من غير ما يلمس حاجة
+                    if (started && !stopped) current?.let { startStream(it) }
                 } else if (!silent) {
                     toast("الرسيفر موجود على ${found.host}")
                 }
@@ -1113,7 +1149,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (pos == 0 || pos == 1) startSyncPoll() else stopSyncPoll()
         if (pos == 2 && ::tvPage.isInitialized) tvPage.onShown()
-        if (pos == 3 && ::gxPage.isInitialized) gxPage.onShown()
+        if (pos == 5) activationPanel?.refresh()
         applyOrientationForPage()
     }
 
@@ -1219,7 +1255,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات", "ريموت التلفزيون", "ريموت GX", "ذراع الألعاب", "الريموت المبرمج",
+            "الريموت", "المشاهدة", "الضبط", "ريموت جوجل تي في", "ريموت GX", "ذراع الألعاب", "الريموت المبرمج",
             "جلب القنوات من الرسيفر", "حذف كل قنوات التلفزيون", "حذف كل محطات الراديو",
             "تسجيل الشاشة أو لقطة", "صورة داخل صورة",
             "ريموت Qmax GX6605", "ريموت Google TV", "ذراع الألعاب",
@@ -1233,11 +1269,11 @@ class MainActivity : AppCompatActivity() {
                 when (which) {
                     0 -> pager.currentItem = 0
                     1 -> pager.currentItem = 1
-                    2 -> showSettings()
+                    2 -> pager.currentItem = 3
                     3 -> pager.currentItem = 2
-                    4 -> pager.currentItem = 3
-                    5 -> pager.currentItem = 4
-                    6 -> pager.currentItem = 5
+                    4 -> startActivity(Intent(this, GmRemoteActivity::class.java))
+                    5 -> startActivity(Intent(this, GamepadActivity::class.java))
+                    6 -> startActivity(Intent(this, RemoteMapActivity::class.java))
                     7 -> chooseFetch()
                     8 -> confirmDelete(false)
                     9 -> confirmDelete(true)
@@ -1249,9 +1285,9 @@ class MainActivity : AppCompatActivity() {
                     15 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
                     16 -> startActivity(Intent(this, MediaShareActivity::class.java))
                     17 -> startActivity(Intent(this, DiagActivity::class.java))
-                    18 -> startActivity(Intent(this, ActivationActivity::class.java))
-                    19 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
-                    20 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    18 -> pager.currentItem = 5
+                    19 -> pager.currentItem = 4
+                    20 -> pager.currentItem = 6
                     21 -> startActivity(Intent(this, ProfileActivity::class.java))
                     22 -> startActivity(Intent(this, RemoteMapActivity::class.java))
                     23 -> startActivity(Intent(this, ScanActivity::class.java))
@@ -1305,21 +1341,35 @@ class MainActivity : AppCompatActivity() {
             if (store.syncReceiver) {
                 val token = ++switchToken
                 switching = true
+                showHint("⏳ جارٍ تبديل القناة…")
+                pollHandler.postDelayed({
+                    if (switching) {
+                        switching = false
+                        lastSwitchAt = System.currentTimeMillis()
+                        showHint("الرسيفر ما استجابش — القناة اتغيّرت على الهاتف بس")
+                    }
+                }, 9000)
                 rxExec.execute {
                     val api = ReceiverApi.shared(this)
+                    var switchedOk = false
                     try {
-                    // ٣) نضبط الرسيفر على راديو أو تلفزيون أولاً، ثم نرسل رقم القناة
-                    ensureReceiverMode(api, ch.isRadio)
-                    val sameTp = !ch.isRadio && ch.tp >= 0 && ch.tp == tvTp
-                    var ok = false
-                    if (sameTp) ok = api.switchChannel(ch).ok
-                    val num = if (ch.num > 0) ch.num else numberOf(ch)
-                    if (!ok) ok = api.sendChannelNumber(num, store.okAfterDigits) { token != switchToken }
-                    if (ok && ch.tp >= 0) runOnUiThread { tvTp = ch.tp; refreshList() }
-                    if (ok && token == switchToken) runOnUiThread { remotePage.refreshNow() }
+                        // ٣) نضبط الرسيفر على راديو أو تلفزيون أولاً، ثم نرسل رقم القناة
+                        ensureReceiverMode(api, ch.isRadio)
+                        val sameTp = !ch.isRadio && ch.tp >= 0 && ch.tp == tvTp
+                        var ok = false
+                        if (sameTp) ok = api.switchChannel(ch).ok
+                        val num = if (ch.num > 0) ch.num else numberOf(ch)
+                        if (!ok) ok = api.sendChannelNumber(num, store.okAfterDigits) { token != switchToken }
+                        switchedOk = ok
+                        if (ok && ch.tp >= 0) runOnUiThread { tvTp = ch.tp; refreshList() }
+                        if (ok && token == switchToken) runOnUiThread { remotePage.refreshNow() }
+                    } catch (e: Exception) {
+                        switchedOk = false
                     } finally {
                         lastSwitchAt = System.currentTimeMillis()
                         switching = false
+                        val done = switchedOk
+                        runOnUiThread { showHint(if (done) "تم تبديل القناة" else "الرسيفر ما استجابش — جرّب تاني") }
                     }
                 }
             } else if (ch.tp >= 0 && tvTp >= 0 && ch.tp != tvTp) {
@@ -1634,12 +1684,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** ملء الشاشة لعرض القناة: نخفي كل ما حول الفيديو ونكبّره دون نقل نافذته (نقلها كان يسبب شاشة سوداء). */
+    /**
+     * تكبير مشغّل الفيديو جوه تاب المشاهدة بس. مفيش ملء شاشة للتطبيق، ومفيش تاب أو ريموت بيكبر،
+     * ومفيش تغيير اتجاه — اللي بيكبر هو صندوق الفيديو نفسه والمساحة اللي حواليه بتفضى.
+     */
     private fun enterVideoFullscreen(forceLandscape: Boolean) {
         if (fullscreen || pipMode) return
+        if (currentPage != 1) return
         fullscreen = true
-        header.visibility = View.GONE
-        tabs.visibility = View.GONE
         panel.visibility = View.GONE
         chipsBar.visibility = View.GONE
         typeBar.visibility = View.GONE
@@ -1648,11 +1700,8 @@ class MainActivity : AppCompatActivity() {
         btnPrevOv.visibility = View.VISIBLE
         btnNextOv.visibility = View.VISIBLE
         pager.isUserInputEnabled = false
-        remotePage.visibility = View.GONE
-        setBars(false)
         if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         btnPlay.alpha = playBaseAlpha()
-        // ٧) في العرض الأفقي الكامل تظهر قائمة القنوات الشفافة، وتُغلق بعد الاختيار
         window.decorView.post { showChannelOverlay() }
     }
 
@@ -1669,7 +1718,6 @@ class MainActivity : AppCompatActivity() {
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
         pager.isUserInputEnabled = currentPage != 1
-        remotePage.visibility = View.VISIBLE
         setBars(true)
         hideChannelOverlay()
         btnPlay.alpha = playBaseAlpha()
@@ -1693,6 +1741,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleFullscreen() {
+        // الشاشة الكاملة للفيديو بس: لو إحنا مش على تاب المشاهدة ما نعملش حاجة
+        if (!fullscreen && currentPage != 1) return
         if (fullscreen) {
             exitVideoFullscreen()
             if (store.orientMode == 1) store.orientMode = 0
@@ -1702,6 +1752,27 @@ class MainActivity : AppCompatActivity() {
         } else {
             enterVideoFullscreen(true)
         }
+        updateToggleLabels()
+    }
+
+    /**
+     * زر ⛶ في تاب المشاهدة: تلفزيون ← صورة داخل صورة لو الجهاز بيدعمها، وإلا تكبير المشغّل داخل التاب.
+     * راديو ← كارت المحطة العائم الصغير اللي فيه اسم المحطة وزر التشغيل.
+     */
+    private fun bigView() {
+        if (currentPage != 1) return
+        if (fullscreen) { exitVideoFullscreen(); updateToggleLabels(); return }
+        val ch = current
+        val isRadio = ch != null && ch.idx != 0 && ch.isRadio
+        if (isRadio) {
+            store.radioBadge = !store.radioBadge
+            updateRadioStage()
+            toast(if (store.radioBadge) "كارت المحطة العائم ظاهر" else "تم إخفاء الكارت العائم")
+            return
+        }
+        val pipOk = Build.VERSION.SDK_INT >= 26 &&
+            packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)
+        if (!pipOk || !enterPip()) enterVideoFullscreen(false)
         updateToggleLabels()
     }
 
@@ -1801,7 +1872,10 @@ class MainActivity : AppCompatActivity() {
 
     // ───── الإعدادات ─────
 
-    private fun showSettings() {
+    private class Form(val view: View, val save: () -> Unit)
+
+    /** حقول الضبط نفسها، يستخدمها نافذة الإعدادات وتاب الضبط. */
+    private fun buildSettingsForm(): Form {
         val ll = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -1840,11 +1914,11 @@ class MainActivity : AppCompatActivity() {
         ll.addView(cbBadge)
         ll.addView(MaterialButton(this).apply {
             text = "بحث تلقائي عن الرسيفر"
-            setOnClickListener { settingsDialog?.dismiss(); toast("جارٍ البحث…"); autoDiscover(false) }
+            setOnClickListener { Clicks.tick(this@MainActivity); settingsDialog?.dismiss(); toast("جارٍ البحث…"); autoDiscover(false) }
         })
         ll.addView(MaterialButton(this).apply {
             text = "فحص جودة القنوات (٥ ثوانٍ لكل قناة)"
-            setOnClickListener { settingsDialog?.dismiss(); scanAll() }
+            setOnClickListener { Clicks.tick(this@MainActivity); settingsDialog?.dismiss(); scanAll() }
         })
         ll.addView(MaterialButton(this).apply {
             text = "استيراد القنوات من الرسيفر"
@@ -1852,47 +1926,81 @@ class MainActivity : AppCompatActivity() {
         })
         ll.addView(MaterialButton(this).apply {
             text = "استيراد قنوات من ملف M3U"
-            setOnClickListener { settingsDialog?.dismiss(); pickM3u.launch(arrayOf("*/*")) }
+            setOnClickListener { Clicks.tick(this@MainActivity); settingsDialog?.dismiss(); pickM3u.launch(arrayOf("*/*")) }
         })
         ll.addView(MaterialButton(this).apply {
             text = "استيراد M3U من النص المنسوخ"
             setOnClickListener {
+                Clicks.tick(this@MainActivity)
                 settingsDialog?.dismiss()
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 val t = cm.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
                 if (t.isNullOrBlank()) toast("لا يوجد نص منسوخ") else importM3u(t)
             }
         })
+        val save = {
+            store.host = fHost.text.toString()
+            store.streamPort = fSp.text.toString().toIntOrNull() ?: 9891
+            store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
+            store.webPath = fPath.text.toString().ifBlank { "/" }
+            store.user = fUser.text.toString()
+            store.pass = fPass.text.toString()
+            store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)
+            store.thresholdKbps = fThr.text.toString().toIntOrNull() ?: 3500
+            updateBufLabel()
+            store.hideHeavy = cb.isChecked
+            store.webHttps = cbHttps.isChecked
+            store.useIds = cbIds.isChecked
+            store.syncReceiver = cbSync.isChecked
+            store.okAfterDigits = cbOk.isChecked
+            store.swDecode = cbSw.isChecked
+            store.clockFix = cbClk.isChecked
+            store.radioBadge = cbBadge.isChecked
+            ReceiverApi.reset()
+            loginErrorShown = false
+            updateToggleLabels()
+            refreshList()
+            updateRadioStage()
+            current?.let { play(it) }
+        }
+        return Form(ll, save)
+    }
+
+    private fun showSettings() {
+        val form = buildSettingsForm()
         settingsDialog = AlertDialog.Builder(this)
             .setTitle("الإعدادات")
-            .setView(ScrollView(this).apply { addView(ll) })
-            .setPositiveButton("حفظ") { _, _ ->
-                store.host = fHost.text.toString()
-                store.streamPort = fSp.text.toString().toIntOrNull() ?: 9891
-                store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
-                store.webPath = fPath.text.toString().ifBlank { "/" }
-                store.user = fUser.text.toString()
-                store.pass = fPass.text.toString()
-                store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)
-                store.thresholdKbps = fThr.text.toString().toIntOrNull() ?: 3500
-                updateBufLabel()
-                store.hideHeavy = cb.isChecked
-                store.webHttps = cbHttps.isChecked
-                store.useIds = cbIds.isChecked
-                store.syncReceiver = cbSync.isChecked
-                store.okAfterDigits = cbOk.isChecked
-                store.swDecode = cbSw.isChecked
-                store.clockFix = cbClk.isChecked
-                store.radioBadge = cbBadge.isChecked
-                ReceiverApi.reset()
-                loginErrorShown = false
-                updateToggleLabels()
-                refreshList()
-                updateRadioStage()
-                current?.let { play(it) }
-            }
+            .setView(ScrollView(this).apply { addView(form.view) })
+            .setPositiveButton("حفظ") { _, _ -> form.save() }
             .setNegativeButton("إلغاء", null)
             .show()
+    }
+
+    /** تاب الضبط: نفس الحقول داخل الصفحة، بزر حفظ ظاهر. */
+    private fun buildSettingsPage(): View {
+        val form = buildSettingsForm()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(14), dp(10), dp(14), dp(18))
+        }
+        col.addView(TextView(this).apply {
+            text = "الضبط"; textSize = 20f; setTextColor(Color.parseColor("#FF9800"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(form.view, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(MaterialButton(this).apply {
+            text = "حفظ الإعدادات"
+            setOnClickListener {
+                Clicks.tick(this@MainActivity)
+                form.save()
+                toast("تم الحفظ ✓")
+            }
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16) })
+        return ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F0E2A"))
+            addView(col)
+        }
     }
 
     private fun chooseFetch() {
@@ -2440,19 +2548,20 @@ class MainActivity : AppCompatActivity() {
 
     // ───── صورة داخل صورة ─────
 
-    private fun enterPip() {
+    private fun enterPip(): Boolean {
         if (Build.VERSION.SDK_INT < 26) {
             toast("الصورة داخل صورة تحتاج أندرويد ٨ أو أحدث")
-            return
+            return false
         }
         if (stopped || current == null) {
             toast("شغّل قناة أولاً")
-            return
+            return false
         }
-        try {
+        return try {
             enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
         } catch (e: Exception) {
             toast("تعذّر تفعيل الصورة داخل صورة")
+            false
         }
     }
 

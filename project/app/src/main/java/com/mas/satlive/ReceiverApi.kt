@@ -44,7 +44,8 @@ class ReceiverApi(private val store: Store) {
     }
 
     private fun request(
-        method: String, path: String, params: Map<String, String> = emptyMap(), withCookie: Boolean = true
+        method: String, path: String, params: Map<String, String> = emptyMap(),
+        withCookie: Boolean = true, timeoutMs: Int = 0
     ): Resp {
         var c: HttpURLConnection? = null
         return try {
@@ -52,8 +53,8 @@ class ReceiverApi(private val store: Store) {
             val cn = URL(base() + path + q).openConnection() as HttpURLConnection
             c = cn
             cn.requestMethod = method
-            cn.connectTimeout = 4000
-            cn.readTimeout = 10000
+            cn.connectTimeout = if (timeoutMs > 0) minOf(3000, timeoutMs) else 4000
+            cn.readTimeout = if (timeoutMs > 0) timeoutMs else 10000
             cn.instanceFollowRedirects = false
             if (withCookie) cookie?.let { cn.setRequestProperty("Cookie", it) }
             if (method == "POST") {
@@ -91,12 +92,12 @@ class ReceiverApi(private val store: Store) {
     }
 
     /** طلب مع تسجيل دخول تلقائي وإعادة المحاولة مرة عند انتهاء الجلسة. */
-    fun call(method: String, path: String, params: Map<String, String> = emptyMap()): Resp {
+    fun call(method: String, path: String, params: Map<String, String> = emptyMap(), timeoutMs: Int = 0): Resp {
         if (cookie == null) login()
-        var r = request(method, path, params)
+        var r = request(method, path, params, timeoutMs = timeoutMs)
         if (r.code == 401 || r.code == 403) {
             login()
-            r = request(method, path, params)
+            r = request(method, path, params, timeoutMs = timeoutMs)
         }
         return r
     }
@@ -319,6 +320,8 @@ class ReceiverApi(private val store: Store) {
      * فنجرّب عدة صيغ ونتحقق من النتيجة عبر /json/channel/current.
      */
     fun switchChannel(ch: Channel): SwitchResult {
+        // سقف زمني: الرسيفر لو ما ردّش، ما نعلّقش الشاشة. بعد ٥ ثواني نرجع للأرقام.
+        val deadline = System.currentTimeMillis() + 5000
         if (switchUnsupported) return SwitchResult(false, "switch api unsupported")
         if (ch.handle < 0) return SwitchResult(false, "no handle for ${ch.name}")
         val params = mapOf(
@@ -342,11 +345,13 @@ class ReceiverApi(private val store: Store) {
             if (tried >= 2 && goodSwitch < 0) break
             tried++
             val (m, path) = variants[i]
-            val r = call(m, path, params)
+            if (System.currentTimeMillis() > deadline) break
+            // مهلة قصيرة: لو الرسيفر ما ردّش على طلب التبديل ما نعلّقش الشاشة ١٠ ثواني لكل محاولة
+            val r = call(m, path, params, timeoutMs = 2500)
             log.append("$m $path -> ${r.code} ${r.body.take(80)}\n")
             if (r.code !in 200..299) continue
             // نتابع التغيير بخطوات 200ms لحد ثانية، مش 600ms ثابتة مرتين
-            val end = System.currentTimeMillis() + 1000
+            val end = minOf(System.currentTimeMillis() + 1000, deadline)
             while (System.currentTimeMillis() < end) {
                 try { Thread.sleep(200) } catch (e: Exception) { }
                 val cur = currentChannel()

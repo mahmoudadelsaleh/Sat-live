@@ -132,7 +132,17 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
     override fun onTouchEvent(ev: MotionEvent): Boolean {
         if (!isUserInputEnabled) return false
         when (ev.actionMasked) {
+            MotionEvent.ACTION_DOWN -> downX = ev.x
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val dx = ev.x - downX
+                val slop = 60f * resources.displayMetrics.density
+                // سحب دائري: من آخر تاب لسحب زيادة نلف لأول تاب، والعكس
+                if (pages.size > 1 && dx < -slop && cur == pages.size - 1 && scrollX <= 0) {
+                    goTo(0); return true
+                }
+                if (pages.size > 1 && dx > slop && cur == 0 && scrollX >= pageX(0) - 2) {
+                    goTo(pages.size - 1); return true
+                }
                 if (!snapping) {
                     snapping = true
                     handler.postDelayed({ snapToNearest(); snapping = false }, 60)
