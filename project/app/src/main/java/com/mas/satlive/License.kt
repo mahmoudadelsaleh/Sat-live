@@ -58,7 +58,9 @@ object License {
     const val WA_NUMBER = "201552402912"
     private const val EPOCH_MS = 1735689600000L   // 2025-01-01 UTC
     private const val DAY = 86_400_000L
-    private const val TRIAL_MS = 2 * DAY
+    private const val TRIAL_MS = 7 * DAY
+    /** خطة كود التمديد: بيضيف أيام على المتبقي (تجربة أو اشتراك) من غير ما يلغيه. */
+    private const val PLAN_EXTEND = 9
 
     class State(
         val active: Boolean,
@@ -70,7 +72,7 @@ object License {
 
     private class Parsed(val plan: Int, val viewing: Boolean, val issued: Int, val days: Int)
 
-    private val planNames = mapOf(1 to "تجربة يومين", 2 to "٣ شهور", 3 to "٦ شهور", 4 to "سنة", 5 to "دائم")
+    private val planNames = mapOf(1 to "تجربة أسبوع", 2 to "٣ شهور", 3 to "٦ شهور", 4 to "سنة", 5 to "دائم", PLAN_EXTEND to "تمديد")
 
     private fun prefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences("lic", Context.MODE_PRIVATE)
 
@@ -149,18 +151,27 @@ object License {
         return Pair(Parsed(plan, viewing, issued, days), null)
     }
 
+    /** نهاية صلاحية كود التمديد المحفوظ (أو صفر لو مفيش تمديد). */
+    private fun extendedUntil(ctx: Context): Long = prefs(ctx).getLong("extUntil", 0L)
+
+    private fun withExtension(ctx: Context, base: Long): Long {
+        val ext = extendedUntil(ctx)
+        return if (ext > base) ext else base
+    }
+
     fun check(ctx: Context): State {
         val now = now(ctx)
         val code = prefs(ctx).getString("code", null)
         if (code != null) {
             val r = parse(ctx, code).first
-            if (r != null) {
-                val exp = if (r.days == 0) Long.MAX_VALUE else EPOCH_MS + (r.issued.toLong() + r.days) * DAY
+            if (r != null && r.plan != PLAN_EXTEND) {
+                val exp0 = if (r.days == 0) Long.MAX_VALUE else EPOCH_MS + (r.issued.toLong() + r.days) * DAY
+                val exp = if (exp0 == Long.MAX_VALUE) exp0 else withExtension(ctx, exp0)
                 val name = (planNames[r.plan] ?: "اشتراك") + if (r.viewing) " مع المشاهدة" else " (تحكم فقط)"
                 return if (now < exp) State(true, "paid", r.viewing, exp, name) else State(false, "expired", false, exp, "انتهى اشتراك " + name)
             }
         }
-        val end = trialStart(ctx, now) + TRIAL_MS
+        val end = withExtension(ctx, trialStart(ctx, now) + TRIAL_MS)
         return if (now < end) State(true, "trial", true, end, "تجربة مجانية") else State(false, "expired", false, end, "انتهت التجربة المجانية")
     }
 
@@ -168,6 +179,16 @@ object License {
     fun activate(ctx: Context, codeRaw: String): String? {
         val (r, err) = parse(ctx, codeRaw)
         if (r == null) return err
+        // كود التمديد: بيضيف أيامه على المتبقي زي ما هو، وما بيلمسش الكود الأصلي ولا حالته
+        if (r.plan == PLAN_EXTEND) {
+            if (r.days <= 0) return "كود تمديد غير صالح"
+            val cur = check(ctx)
+            if (cur.expiry == Long.MAX_VALUE) return "الاشتراك دائم بالفعل"
+            val base = maxOf(cur.expiry, now(ctx))
+            val until = base + r.days * DAY
+            prefs(ctx).edit().putLong("extUntil", maxOf(extendedUntil(ctx), until)).apply()
+            return null
+        }
         val exp = if (r.days == 0) Long.MAX_VALUE else EPOCH_MS + (r.issued.toLong() + r.days) * DAY
         if (now(ctx) >= exp) return "هذا الكود منتهي الصلاحية"
         prefs(ctx).edit().putString("code", codeRaw.trim()).apply()
