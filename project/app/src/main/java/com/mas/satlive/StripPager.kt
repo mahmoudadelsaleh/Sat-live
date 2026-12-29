@@ -1,85 +1,108 @@
 package com.mas.satlive
 
-import android.annotation.SuppressLint
-import android.animation.ValueAnimator
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
 import android.view.MotionEvent
 import android.view.View
-import android.view.ViewConfiguration
-import android.view.ViewGroup
-import android.widget.FrameLayout
-import kotlin.math.abs
+import android.widget.HorizontalScrollView
+import android.widget.LinearLayout
 import kotlin.math.roundToInt
 
 /**
- * مبدّل صفحات متصل: كل التابات في شريط واحد، والسحب يحرّك الشريط كله ويستقر على أقرب صفحة،
- * فالتمرير يستمر من أول تاب لآخره بدل ما يقف عند حدود كل صفحة.
- * الترتيب من اليمين لليسار: الصفحة 0 على أقصى اليمين.
+ * مبدّل صفحات متصل: كل التابات أبناء حقيقيون في شريط أفقي واحد، والسحب يمر بينهم،
+ * وعند رفع الإصبع يستقر على أقرب صفحة. الترتيب من اليمين لليسار: الصفحة 0 على أقصى اليمين.
+ *
+ * (النسخة الأولى كانت تحرّك الصفحات بـ translationX وتستقر على حدود الشاشة، وده اللي طلّع شاشة فاضية
+ *  لما الأبعاد تتقاس بعد أول رسم — الشريط الأفقي بيوزّع الصفحات بالـ layout نفسه فما فيش حسابات إزاحة.)
  */
-class StripPager(ctx: Context, private val pages: List<View>) : FrameLayout(ctx) {
+class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScrollView(ctx) {
     var onPageChanged: ((Int) -> Unit)? = null
     var isUserInputEnabled = true
-
-    /** مناطق لا يبدأ السحب منها (شريط أقسام أفقي مثلاً). */
     var swipeBlockers: List<View> = emptyList()
 
-    private val slop = ViewConfiguration.get(ctx).scaledTouchSlop
+    private val row: LinearLayout
+    private val handler = Handler(Looper.getMainLooper())
     private var cur = 0
-    private var offset = 0f
     private var downX = 0f
     private var downY = 0f
-    private var dragging = false
     private var blockedStart = false
-    private var startOffset = 0f
-    private var anim: ValueAnimator? = null
+    private var snapping = false
 
     init {
-        for (p in pages) {
-            addView(p, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        isHorizontalScrollBarEnabled = false
+        isFillViewport = true
+        overScrollMode = OVER_SCROLL_NEVER
+        layoutDirection = LAYOUT_DIRECTION_LTR
+        row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = LAYOUT_DIRECTION_LTR
         }
+        // نضيف بالعكس: الصفحة 0 تبقى أقصى اليمين
+        for (i in pages.indices.reversed()) {
+            row.addView(pages[i], LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
+        addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT))
+        Log.i("SatLive", "StripPager: ${pages.size} صفحات")
     }
 
     var currentItem: Int
         get() = cur
         set(v) { goTo(v) }
 
-    private fun baseFor(i: Int): Float = -(pages.size - 1 - i) * width.toFloat()
+    private fun pageX(i: Int): Int = (pages.size - 1 - i) * width
 
-    private fun applyOffsets() {
-        val w = width.toFloat()
-        for (i in pages.indices) {
-            pages[i].translationX = (pages.size - 1 - i) * w + offset
+    private fun applyWidths(w: Int) {
+        if (w <= 0) return
+        for (k in 0 until row.childCount) {
+            val v = row.getChildAt(k)
+            val lp = v.layoutParams as LinearLayout.LayoutParams
+            if (lp.width != w || lp.height != LayoutParams.MATCH_PARENT) {
+                lp.width = w
+                lp.height = LayoutParams.MATCH_PARENT
+                v.layoutParams = lp
+            }
+        }
+        val rp = row.layoutParams as LayoutParams
+        val wantW = w * pages.size
+        if (rp.width != wantW || rp.height != LayoutParams.MATCH_PARENT) {
+            rp.width = wantW
+            rp.height = LayoutParams.MATCH_PARENT
+            row.layoutParams = rp
         }
     }
 
+    private var positioned = false
+
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
         super.onSizeChanged(w, h, ow, oh)
-        anim?.cancel()
-        offset = baseFor(cur)
-        applyOffsets()
+        positioned = false
+        applyWidths(w)
+        if (w > 0) post { if (width > 0) { scrollTo(pageX(cur), 0); positioned = true } }
+    }
+
+    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+        super.onLayout(changed, l, t, r, b)
+        // أول layout بعد القياس: نثبّت الموضع على الصفحة الحالية بعد ما الصفحات تاخد عرضها
+        if (!positioned && width > 0) {
+            positioned = true
+            scrollTo(pageX(cur), 0)
+        }
     }
 
     fun goTo(i: Int, animate: Boolean = true) {
         val n = i.coerceIn(0, pages.size - 1)
         val prev = cur
         cur = n
-        val target = baseFor(n)
-        anim?.cancel()
-        if (!animate || width == 0) {
-            offset = target
-            applyOffsets()
-        } else {
-            val from = offset
-            anim = ValueAnimator.ofFloat(from, target).apply {
-                duration = 220
-                addUpdateListener { a ->
-                    offset = a.animatedValue as Float
-                    applyOffsets()
-                }
-                start()
-            }
-        }
+        val x = pageX(n)
+        if (animate && width > 0) smoothScrollTo(x, 0) else scrollTo(x, 0)
         if (n != prev) onPageChanged?.invoke(n)
+    }
+
+    /** بلا قصور: الشريط بيستقر على أقرب صفحة بدل ما يكمل لنص الصفحة التالية. */
+    override fun fling(velocityX: Int) {
+        // مقصود: السحب يتحرك بالإصبع بس، والاستقرار بيحصل عند الرفع
     }
 
     private fun inside(zone: View, x: Float, y: Float): Boolean {
@@ -99,51 +122,35 @@ class StripPager(ctx: Context, private val pages: List<View>) : FrameLayout(ctx)
             MotionEvent.ACTION_DOWN -> {
                 downX = ev.x
                 downY = ev.y
-                dragging = false
                 blockedStart = swipeBlockers.any { inside(it, ev.x, ev.y) }
             }
-            MotionEvent.ACTION_MOVE -> {
-                if (blockedStart) return false
-                val dx = ev.x - downX
-                val dy = ev.y - downY
-                if (!dragging && abs(dx) > slop * 2 && abs(dx) > abs(dy) * 1.8f) {
-                    dragging = true
-                    startOffset = offset
-                    parent?.requestDisallowInterceptTouchEvent(true)
-                    return true
-                }
-            }
         }
-        return false
+        if (blockedStart) return false
+        return super.onInterceptTouchEvent(ev)
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     override fun onTouchEvent(ev: MotionEvent): Boolean {
-        if (!dragging) return false
+        if (!isUserInputEnabled) return false
         when (ev.actionMasked) {
-            MotionEvent.ACTION_MOVE -> {
-                val min = baseFor(pages.size - 1)
-                val max = baseFor(0)
-                val raw = startOffset + (ev.x - downX)
-                offset = when {
-                    raw > max -> max + (raw - max) * 0.35f
-                    raw < min -> min + (raw - min) * 0.35f
-                    else -> raw
-                }
-                applyOffsets()
-            }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                val w = width.toFloat().coerceAtLeast(1f)
-                val moved = ev.x - downX
-                val target = if (abs(moved) > w * 0.2f) {
-                    if (moved < 0) cur + 1 else cur - 1
-                } else {
-                    ((pages.size - 1) + offset / w).roundToInt()
+                if (!snapping) {
+                    snapping = true
+                    handler.postDelayed({ snapToNearest(); snapping = false }, 60)
                 }
-                dragging = false
-                goTo(target.coerceIn(0, pages.size - 1), true)
             }
         }
-        return true
+        return super.onTouchEvent(ev)
+    }
+
+    private fun snapToNearest() {
+        if (width <= 0) return
+        val k = (scrollX.toFloat() / width).roundToInt().coerceIn(0, pages.size - 1)
+        val target = k * width
+        smoothScrollTo(target, 0)
+        val page = (pages.size - 1 - k).coerceIn(0, pages.size - 1)
+        if (page != cur) {
+            cur = page
+            onPageChanged?.invoke(page)
+        }
     }
 }

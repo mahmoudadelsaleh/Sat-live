@@ -20,6 +20,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
@@ -410,7 +411,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMode: TextView
     private lateinit var header: LinearLayout
     private lateinit var hdrSub: TextView
-    private lateinit var tabs: android.widget.HorizontalScrollView
+    private lateinit var tabs: LinearLayout
     private lateinit var tabViews: List<TextView>
     private lateinit var pager: StripPager
     private lateinit var remotePage: RemoteView
@@ -804,38 +805,44 @@ class MainActivity : AppCompatActivity() {
             override fun streaming(): Boolean = viewerOpened && !stopped
         })
 
-        tvPage = TvPageView(this)
-        gxPage = GxPageView(this)
-        padPage = GamepadPageView(this)
-        macroPage = MacroPageView(this)
-
-        // شريط تابات واحد قابل للسحب أفقياً، وكل التابات في مبدّل واحد متصل.
-        tabs = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        // الصفحات الأصلية دايماً موجودة. أي صفحة جديدة تفشل في البناء ما تمنعش التطبيق من الفتح.
+        val pages = mutableListOf<View>(remotePage, root)
+        val titles = mutableListOf("الريموت", "المشاهدة")
+        try {
+            tvPage = TvPageView(this); pages.add(tvPage); titles.add("التلفزيون")
+            gxPage = GxPageView(this); pages.add(gxPage); titles.add("GX")
+            padPage = GamepadPageView(this); pages.add(padPage); titles.add("الألعاب")
+            macroPage = MacroPageView(this); pages.add(macroPage); titles.add("المبرمج")
+        } catch (t: Throwable) {
+            Log.e("SatLive", "تعذّر بناء صفحات الريموتات الجديدة", t)
+            pages.clear(); pages.add(remotePage); pages.add(root)
+            titles.clear(); titles.add("الريموت"); titles.add("المشاهدة")
         }
-        val tabRow = LinearLayout(this).apply {
+
+        // كل التابات ظاهرة في صف واحد بعرض متساوٍ، مش شريط بيتسحب ويخفي بعضها.
+        tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(dp(6), 0, dp(6), dp(4))
+            setPadding(0, 0, 0, dp(4))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        val titles = arrayOf("الريموت", "المشاهدة", "التلفزيون", "GX", "الألعاب", "المبرمج")
         tabViews = titles.mapIndexed { i, title ->
             TextView(this).apply {
-                text = title; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+                text = title; textSize = 12.5f; typeface = Typeface.DEFAULT_BOLD
                 gravity = Gravity.CENTER
-                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setPadding(dp(2), dp(9), dp(2), dp(9))
                 setOnClickListener { pager.currentItem = i }
             }
         }
-        for (t in tabViews) {
-            tabRow.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(2), 0, dp(2), 0) })
-        }
-        tabs.addView(tabRow)
+        for (t in tabViews) tabs.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
 
-        pager = StripPager(this, listOf(remotePage, root, tvPage, gxPage, padPage, macroPage))
+        pager = StripPager(this, pages)
         pager.onPageChanged = { pos -> onPageChanged(pos) }
         pager.swipeBlockers = listOf(chipsBar, typeBar)
+        Log.i("SatLive", "built tabs=${titles.size} pages=${pages.size}")
+        pager.post {
+            Log.i("SatLive", "pager=${pager.width}x${pager.height} page0=${pages[0].width}x${pages[0].height} vis=${pages[0].visibility}")
+        }
 
         val all = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1105,8 +1112,8 @@ class MainActivity : AppCompatActivity() {
             remotePage.refreshNow()
         }
         if (pos == 0 || pos == 1) startSyncPoll() else stopSyncPoll()
-        if (pos == 2) tvPage.onShown()
-        if (pos == 3) gxPage.onShown()
+        if (pos == 2 && ::tvPage.isInitialized) tvPage.onShown()
+        if (pos == 3 && ::gxPage.isInitialized) gxPage.onShown()
         applyOrientationForPage()
     }
 
@@ -1118,12 +1125,7 @@ class MainActivity : AppCompatActivity() {
             t.paintFlags = if (k == i) t.paintFlags or Paint.UNDERLINE_TEXT_FLAG
             else t.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
         }
-        val target = tabViews.getOrNull(i) ?: return
-        target.post {
-            target.requestRectangleOnScreen(
-                android.graphics.Rect(target.left - dp(36), 0, target.right + dp(36), target.height), true
-            )
-        }
+
     }
 
     private fun checkReceiverOnStart() {
