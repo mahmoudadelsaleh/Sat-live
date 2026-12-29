@@ -28,7 +28,7 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
     private var downX = 0f
     private var downY = 0f
     private var blockedStart = false
-    private var snapping = false
+    private val snapTask = Runnable { snapToNearest() }
 
     init {
         isHorizontalScrollBarEnabled = false
@@ -79,7 +79,12 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
         super.onSizeChanged(w, h, ow, oh)
         positioned = false
         applyWidths(w)
-        if (w > 0) post { if (width > 0) { scrollTo(pageX(cur), 0); positioned = true } }
+        if (w > 0) post {
+            if (width > 0) {
+                scrollTo(pageX(cur), 0)
+                positioned = true
+            }
+        }
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
@@ -95,8 +100,14 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
         val n = i.coerceIn(0, pages.size - 1)
         val prev = cur
         cur = n
-        val x = pageX(n)
-        if (animate && width > 0) smoothScrollTo(x, 0) else scrollTo(x, 0)
+        handler.removeCallbacks(snapTask)
+        if (width <= 0) {
+            // لسه ما اتقاسش: نثبّت بعد القياس بدل ما الشريط يقف بين صفحتين
+            post { if (width > 0) scrollTo(pageX(cur), 0) }
+        } else {
+            val x = pageX(n)
+            if (animate) smoothScrollTo(x, 0) else scrollTo(x, 0)
+        }
         if (n != prev) onPageChanged?.invoke(n)
     }
 
@@ -143,10 +154,8 @@ class StripPager(ctx: Context, private val pages: List<View>) : HorizontalScroll
                 if (pages.size > 1 && dx > slop && cur == 0 && scrollX >= pageX(0) - 2) {
                     goTo(pages.size - 1); return true
                 }
-                if (!snapping) {
-                    snapping = true
-                    handler.postDelayed({ snapToNearest(); snapping = false }, 60)
-                }
+                handler.removeCallbacks(snapTask)
+                handler.postDelayed(snapTask, 60)
             }
         }
         return super.onTouchEvent(ev)

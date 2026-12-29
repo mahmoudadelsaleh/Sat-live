@@ -881,7 +881,8 @@ class MainActivity : AppCompatActivity() {
 
         pager = StripPager(this, pages)
         pager.onPageChanged = { pos -> onPageChanged(pos) }
-        pager.swipeBlockers = listOf(chipsBar, typeBar)
+        // أي لمسة تبدأ على مشغّل الفيديو ملك المشغّل (ضغطة/ضغطتان/ثلاث)، مبدّل الصفحات ما بياخدهاش
+        pager.swipeBlockers = listOf(chipsBar, typeBar, videoBox, radioStage)
         Log.i("SatLive", "built tabs=${titles.size} pages=${pages.size}")
         pager.post {
             Log.i("SatLive", "pager=${pager.width}x${pager.height} page0=${pages[0].width}x${pages[0].height} vis=${pages[0].visibility}")
@@ -1553,7 +1554,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 MotionEvent.ACTION_UP -> {
-                    val still = kotlin.math.abs(e.x - gStartX) < dp(12) && kotlin.math.abs(e.y - gStartY) < dp(12)
+                    val still = kotlin.math.abs(e.x - gStartX) < dp(22) && kotlin.math.abs(e.y - gStartY) < dp(22)
                     if (gMode == 0 && still) onVideoTap()
                     gMode = 0
                 }
@@ -1802,7 +1803,26 @@ class MainActivity : AppCompatActivity() {
             return
         }
         RadioFloatService.start(this, ch.name.trim(), numberOf(ch).toString())
-        moveTaskToBack(true)
+        sendAppBack()
+    }
+
+    /**
+     * التطبيق لازم يروح للخلفية فعلاً لما الأيقونة العائمة تظهر. moveTaskToBack لوحدها
+     * مش مضمونة، فبنتأكد بعد لحظة: لو النافذة لسه في المقدمة بنروح للشاشة الرئيسية.
+     */
+    private fun sendAppBack() {
+        val moved = moveTaskToBack(true)
+        window.decorView.postDelayed({
+            if (!moved || hasWindowFocus()) {
+                try {
+                    startActivity(
+                        Intent(Intent.ACTION_MAIN)
+                            .addCategory(Intent.CATEGORY_HOME)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    )
+                } catch (e: Exception) { }
+            }
+        }, 400)
     }
 
     /** ضغطتان على الفيديو: تكبير المشغّل جوه التاب، وضغطتان تانيين يرجّعوه. */
