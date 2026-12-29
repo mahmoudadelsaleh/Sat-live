@@ -740,9 +740,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(row2)
 
         val rowB = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnTp = btn("نفس التردد") { toggleSameTp() }
         btnMode = btn("") { toggleMode() }
-        rowB.addView(btnTp, lp())
         rowB.addView(btnMode, lp())
         btnOrient = btn("") { cycleOrient() }
         rowB.addView(btnOrient, lp())
@@ -1070,7 +1068,7 @@ class MainActivity : AppCompatActivity() {
         val list = base.filter { c ->
             (filter.isBlank() || c.name.contains(filter, true) || numberOf(c).toString() == filter.trim()) &&
                 !(store.hideHeavy && c.idx != 0 && store.isHeavy(c.idx, rates)) &&
-                (!sameTpOnly || tvTp < 0 || c.idx == 0 || c.tp == tvTp) &&
+
                 catOk(c)
         }
         val pin = pinnedFor(radio, list) ?: return list
@@ -1108,6 +1106,16 @@ class MainActivity : AppCompatActivity() {
     private fun radioChannels(): List<Channel> = store.channels.filter { it.isRadio }
 
     /** القوائم الثلاث الجديدة (تاب الريموت، وقنوات ومحطات تاب المشغل) بتتحدّث مع بعض. */
+    /** التحديد بيتحرّك في كل القوائم (تاب الريموت وقنوات ومحطات تاب المشغل) مع بعض. */
+    private fun setCurrentEverywhere(idx: Int) {
+        adapter.setCurrent(idx)
+        if (::tvAdapter.isInitialized) {
+            tvAdapter.setCurrent(idx)
+            radioAdapter.setCurrent(idx)
+            remoteAdapter.setCurrent(idx)
+        }
+    }
+
     private fun submitPanes() {
         if (!::tvAdapter.isInitialized) return
         val cur = current?.idx ?: -1
@@ -1509,20 +1517,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateToggleLabels() {
-        btnTp.text = if (sameTpOnly) "✓ نفس التردد" else "نفس التردد"
         btnMode.text = if (store.syncReceiver) "مع التلفاز" else "محلي فقط"
         btnOrient.text = when (store.orientMode) { 1 -> "أفقي مثبّت"; 2 -> "رأسي مثبّت"; else -> "تدوير تلقائي" }
     }
 
-    private fun toggleSameTp() {
-        sameTpOnly = !sameTpOnly
-        updateToggleLabels()
-        if (sameTpOnly) {
-            if (tvTp < 0) toast("جارٍ قراءة تردد قناة التلفاز…")
-            refreshTvInfo()
-        }
-        refreshList()
-    }
+
 
     private fun toggleMode() {
         store.syncReceiver = !store.syncReceiver
@@ -1635,7 +1634,7 @@ class MainActivity : AppCompatActivity() {
         player.play()
         spinner.visibility = View.VISIBLE
         updatePlayButtons()
-        adapter.setCurrent(ch.idx)
+        setCurrentEverywhere(ch.idx)
         updateRadioStage()
     }
 
