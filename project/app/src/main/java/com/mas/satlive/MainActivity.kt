@@ -120,6 +120,11 @@ class Store(ctx: Context) {
     var hideHeavy: Boolean
         get() = p.getBoolean("hide", false)
         set(v) { p.edit().putBoolean("hide", v).apply() }
+
+    /** المشاهدة في مشغّل خارجي بدل ما نعرض الفيديو بنفسنا. */
+    var externalPlayer: Boolean
+        get() = p.getBoolean("extPlayer", false)
+        set(v) { p.edit().putBoolean("extPlayer", v).apply() }
     var webHttps: Boolean
         get() = p.getBoolean("whttps", false)
         set(v) { p.edit().putBoolean("whttps", v).apply() }
@@ -1432,6 +1437,8 @@ class MainActivity : AppCompatActivity() {
     private fun startStream(ch: Channel) {
         if (!viewerOpened || userPaused) return
         if (licState?.viewing == false) return
+        // مسار المشغّل الخارجي: الصورة والصوت من مشغّل على الجهاز، إحنا ما بنعرضش فيديو
+        if (store.externalPlayer) { openExternal(ch); return }
         handler.removeCallbacksAndMessages(null)
         current = ch
         store.lastIdx = ch.idx
@@ -1459,6 +1466,84 @@ class MainActivity : AppCompatActivity() {
         updatePlayButtons()
         adapter.setCurrent(ch.idx)
         updateRadioStage()
+    }
+
+    // ───── مسار المشغّل الخارجي: نفس رابط البث يروح لمشغّل على الجهاز ─────
+
+    private var extCard: LinearLayout? = null
+
+    private fun externalCard(): LinearLayout {
+        extCard?.let { return it }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(20), dp(20), dp(20))
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#1B1147"), Color.parseColor("#08070F"), Color.parseColor("#4A4D70"), false, 20)
+        }
+        col.addView(TextView(this).apply {
+            text = "📺"; textSize = 34f; gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(WRAP, WRAP))
+        col.addView(TextView(this).apply {
+            text = "القناة الحالية"; textSize = 16f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0); tag = "extName"
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(MaterialButton(this).apply {
+            text = "افتح القناة في مشغّل خارجي"
+            setOnClickListener {
+                Clicks.tick(this@MainActivity)
+                current?.let { openExternal(it) }
+            }
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16) })
+        videoBox.addView(col, FrameLayout.LayoutParams(MATCH, MATCH))
+        extCard = col
+        return col
+    }
+
+    private fun openExternal(ch: Channel) {
+        current = ch
+        store.lastIdx = ch.idx
+        playName = ch.name.trim()
+        nowPlaying.text = ch.name
+        refreshHeader()
+        externalCard().findViewWithTag<TextView>("extName")?.text = ch.name
+        vlcLayout.visibility = View.GONE
+        if (::radioStage.isInitialized) radioStage.visibility = View.GONE
+        updatePlayButtons()
+        launchPlayer(store.url(ch))
+    }
+
+    /** مشغّلات معروفة الأول، وبعدها أي مشغّل على الجهاز، وإلا رسالة واضحة. */
+    private fun launchPlayer(url: String) {
+        val uri = Uri.parse(url)
+        val known = listOf(
+            "org.videolan.vlc",
+            "com.mxtech.videoplayer.ad",
+            "com.mxtech.videoplayer.pro",
+            "com.kmplayer",
+            "com.instantbits.cast.webvideo"
+        )
+        for (pkg in known) {
+            val i = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").setPackage(pkg)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (i.resolveActivity(packageManager) != null) {
+                try { startActivity(i); return } catch (e: Exception) { }
+            }
+        }
+        val typed = Intent(Intent.ACTION_VIEW).setDataAndType(uri, "video/*").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (typed.resolveActivity(packageManager) != null) {
+            try {
+                startActivity(Intent.createChooser(typed, "افتح القناة في").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (e: Exception) { }
+        }
+        val bare = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        if (bare.resolveActivity(packageManager) != null) {
+            try {
+                startActivity(Intent.createChooser(bare, "افتح القناة في").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return
+            } catch (e: Exception) { }
+        }
+        toast("مفيش مشغّل فيديو على الجهاز — نزّل VLC أو أي مشغّل بيفتح روابط الشبكة")
     }
 
     private fun stopPlayback() {
@@ -1968,6 +2053,8 @@ class MainActivity : AppCompatActivity() {
         ll.addView(cbClk)
         val cbBadge = CheckBox(this).apply { text = "شارة الراديو العائمة فوق شاشة المحطة"; isChecked = store.radioBadge }
         ll.addView(cbBadge)
+        val cbExt = CheckBox(this).apply { text = "المشاهدة في مشغّل خارجي (VLC) بدل مشغّل التطبيق"; isChecked = store.externalPlayer }
+        ll.addView(cbExt)
         ll.addView(MaterialButton(this).apply {
             text = "بحث تلقائي عن الرسيفر"
             setOnClickListener { Clicks.tick(this@MainActivity); settingsDialog?.dismiss(); toast("جارٍ البحث…"); autoDiscover(false) }
@@ -2012,6 +2099,7 @@ class MainActivity : AppCompatActivity() {
             store.swDecode = cbSw.isChecked
             store.clockFix = cbClk.isChecked
             store.radioBadge = cbBadge.isChecked
+            store.externalPlayer = cbExt.isChecked
             ReceiverApi.reset()
             loginErrorShown = false
             updateToggleLabels()
@@ -2428,7 +2516,7 @@ class MainActivity : AppCompatActivity() {
         val title = if (name.isEmpty()) "اختر محطة راديو" else name
         val sub = if (ch != null && ch.idx != 0) "محطة رقم ${numberOf(ch)}" else "بث راديو مباشر"
 
-        vlcLayout.visibility = if (radioNow) View.GONE else View.VISIBLE
+        vlcLayout.visibility = if (radioNow || store.externalPlayer) View.GONE else View.VISIBLE
         // التلفزيون: زر تصغير الفيديو. الراديو: زر الأيقونة العائمة. مفيش زر بيتقاسم الاتنين.
         if (::btnPip.isInitialized) btnPip.visibility = if (radioNow) View.GONE else View.VISIBLE
         if (::btnFloat.isInitialized) btnFloat.visibility = if (radioNow) View.VISIBLE else View.GONE
