@@ -34,6 +34,9 @@ class ReceiverApi(private val store: Store) {
     @Volatile private var cookie: String? = null
     @Volatile var lastLogin: Resp? = null
         private set
+    /** آخر عنوان اتبنى فعلاً — بيظهر في رسالة الخطأ عشان نعرف بالظبط بنحاول نوصل لفين. */
+    @Volatile var lastUrl: String = ""
+        private set
 
     fun hasCookie() = cookie != null
 
@@ -50,7 +53,8 @@ class ReceiverApi(private val store: Store) {
         var c: HttpURLConnection? = null
         return try {
             val q = if (method == "GET" && params.isNotEmpty()) "?" + enc(params) else ""
-            val cn = URL(base() + path + q).openConnection() as HttpURLConnection
+            lastUrl = base() + path + q
+            val cn = URL(lastUrl).openConnection() as HttpURLConnection
             c = cn
             cn.requestMethod = method
             cn.connectTimeout = if (timeoutMs > 0) minOf(3000, timeoutMs) else 4000

@@ -390,6 +390,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var vlcLayout: VLCVideoLayout
     private lateinit var videoBox: VideoWindow
     private lateinit var pageColumn: LinearLayout
+    private var pageViews: List<View> = emptyList()
     private lateinit var panel: LinearLayout
     private lateinit var list: RecyclerView
     private lateinit var spinner: ProgressBar
@@ -831,6 +832,7 @@ class MainActivity : AppCompatActivity() {
         // الصفحات الأصلية دايماً موجودة. أي صفحة جديدة تفشل في البناء ما تمنعش التطبيق من الفتح.
         // الترتيب: الريموت، المشاهدة، ريموت جوجل تي في، الضبط، طريقة التشغيل، التفعيل، عن البرنامج.
         val watchPage = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0F0E2A")) }
+        pageViews = emptyList()
         watchPage.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         watchPage.addView(videoBox, FrameLayout.LayoutParams(MATCH, dp(230), Gravity.TOP))
         videoBox.setNormalHeight(dp(230))
@@ -896,6 +898,7 @@ class MainActivity : AppCompatActivity() {
         tabs.addView(tabRow1, LinearLayout.LayoutParams(MATCH, WRAP))
         if (tabRow2.childCount > 0) tabs.addView(tabRow2, LinearLayout.LayoutParams(MATCH, WRAP))
 
+        pageViews = pages.toList()
         pager = StripPager(this, pages)
         pager.onPageChanged = { pos -> onPageChanged(pos) }
         // أي لمسة تبدأ على مشغّل الفيديو ملك المشغّل (ضغطة/ضغطتان/ثلاث)، مبدّل الصفحات ما بياخدهاش
@@ -1211,7 +1214,7 @@ class MainActivity : AppCompatActivity() {
         if (r.code in 200..399) return null
         return when (r.code) {
             401, 403 -> "اسم المستخدم أو الباسورد غير صحيح، راجعها في الإعدادات"
-            -1 -> "تعذّر الوصول للرسيفر: ${r.body}"
+            -1 -> "تعذّر الوصول للرسيفر\n${api.lastUrl}\n${r.body}"
             else -> "الرسيفر رفض الدخول (${r.code})"
         }
     }
@@ -2603,6 +2606,22 @@ class MainActivity : AppCompatActivity() {
 
     // ───── صورة داخل صورة ─────
 
+    /** شكل نافذة صورة داخل صورة: نسبة الفيديو، ومصدرها مستطيل نافذة الفيديو نفسه. */
+    private fun pipParams(): PictureInPictureParams {
+        val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9))
+        try {
+            val r = android.graphics.Rect()
+            if (videoBox.getGlobalVisibleRect(r) && r.width() > 0 && r.height() > 0) b.setSourceRectHint(r)
+        } catch (e: Exception) { }
+        return b.build()
+    }
+
+    private fun pipSourceHint() {
+        try {
+            if (Build.VERSION.SDK_INT >= 26) setPictureInPictureParams(pipParams())
+        } catch (e: Exception) { }
+    }
+
     private fun enterPip(): Boolean {
         if (Build.VERSION.SDK_INT < 26) {
             toast("الصورة داخل صورة تحتاج أندرويد ٨ أو أحدث")
@@ -2613,7 +2632,7 @@ class MainActivity : AppCompatActivity() {
             return false
         }
         return try {
-            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+            enterPictureInPictureMode(pipParams())
         } catch (e: Exception) {
             toast("تعذّر تفعيل الصورة داخل صورة")
             false
@@ -2633,6 +2652,9 @@ class MainActivity : AppCompatActivity() {
             pager.goTo(1, false)
             header.visibility = View.GONE
             if (::pageColumn.isInitialized) pageColumn.visibility = View.GONE
+            // ولا صفحة تانية تترسم في نافذة صورة داخل صورة، حتى لو الشريط متزحزح
+            pageViews.forEachIndexed { i, v -> if (i != 1) v.alpha = 0f }
+            pipSourceHint()
             tabs.visibility = View.GONE
             panel.visibility = View.GONE
             chipsBar.visibility = View.GONE
@@ -2652,6 +2674,7 @@ class MainActivity : AppCompatActivity() {
             // في وضع الراديو بيظهر كارت المحطة بدل آخر صورة تلفزيون
             updateRadioStage()
         } else {
+            pageViews.forEach { it.alpha = 1f }
             if (::pageColumn.isInitialized) pageColumn.visibility = View.VISIBLE
             topBar.visibility = View.VISIBLE
             btnAspect.visibility = View.VISIBLE
