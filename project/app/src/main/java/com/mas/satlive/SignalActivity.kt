@@ -162,7 +162,7 @@ class SignalActivity : AppCompatActivity() {
         stopWorker()
         resetCounters()
         val myGen = gen
-        val url = store.url(list[pos])
+        val url = store.url(list[pos].idx)
         thread(name = "ts-reader") { readLoop(url, myGen) }
     }
 

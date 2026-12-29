@@ -14,4 +14,3 @@ dependencyResolutionManagement {
 }
 rootProject.name = "SatLive"
 include(":app")
-include(":probe")

@@ -1,29 +1,22 @@
 package com.mas.satlive
 
-import android.Manifest
-import android.app.Activity
-import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
-import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.media.AudioManager
-import android.media.projection.MediaProjectionManager
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
-import android.util.Rational
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -46,11 +39,11 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.content.ContextCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.viewpager2.widget.ViewPager2
 import com.google.android.material.button.MaterialButton
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
@@ -72,16 +65,10 @@ fun brandSpannable(): CharSequence {
     return s
 }
 
-data class Channel(
-    val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1,
-    val isRadio: Boolean = false, val num: Int = -1,
-    /** معرّف الخدمة على Enigma2 (الحقل الرابع في مرجع الخدمة). اختياري ويُحفظ كحقل ثامن. */
-    val sid: String = ""
-)
+data class Channel(val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1)
 data class Rate(val kbps: Int, val gapMs: Int)
 
 class Store(ctx: Context) {
-    private val app: Context = ctx.applicationContext
     private val p = ctx.getSharedPreferences("satlive", Context.MODE_PRIVATE)
     private fun s(k: String, d: String): String = p.getString(k, d) ?: d
     private fun ps(k: String, v: String) { p.edit().putString(k, v).apply() }
@@ -140,35 +127,6 @@ class Store(ctx: Context) {
         get() = p.getBoolean("imported", false)
         set(v) { p.edit().putBoolean("imported", v).apply() }
 
-    /** وضع الرسيفر: -1 غير معروف، 0 تلفزيون، 1 راديو. */
-    var rxMode: Int
-        get() = i("rxmode", -1)
-        set(v) { pi("rxmode", v) }
-
-    /** آخر عدد قنوات قرأناه من الرسيفر، حتى لا نجلب القوائم مرتين بلا تغيير. */
-    var tvCount: Int
-        get() = i("tvcount", -1)
-        set(v) { pi("tvcount", v) }
-
-    var radioCount: Int
-        get() = i("radiocount", -1)
-        set(v) { pi("radiocount", v) }
-
-    /** الدخول التلقائي في صورة داخل صورة عند الخروج من التطبيق أثناء المشاهدة. */
-    var pipAuto: Boolean
-        get() = p.getBoolean("pipauto", true)
-        set(v) { p.edit().putBoolean("pipauto", v).apply() }
-
-    /** شارة الراديو العائمة فوق شاشة الراديو — بتتطفي من الإعدادات. */
-    var radioBadge: Boolean
-        get() = p.getBoolean("radiobadge", true)
-        set(v) { p.edit().putBoolean("radiobadge", v).apply() }
-
-    /** ركن الشارة: 0 أعلى يمين، 1 أعلى يسار، 2 أسفل يمين، 3 أسفل يسار. */
-    var badgeCorner: Int
-        get() = i("badgecorner", 3)
-        set(v) { pi("badgecorner", v) }
-
     fun tpInfo(tp: Int): TpInfo? {
         for (ln in s("tpinfo", "").lines()) {
             val a = ln.split("|")
@@ -188,45 +146,6 @@ class Store(ctx: Context) {
     var bufBoost: Int
         get() = i("bufboost", 0).coerceIn(0, 10)
         set(v) { pi("bufboost", v.coerceIn(0, 10)) }
-    var swDecode: Boolean
-        get() = p.getBoolean("swdec", false)
-        set(v) { p.edit().putBoolean("swdec", v).apply() }
-    var clockFix: Boolean
-        get() = p.getBoolean("clockfix", false)
-        set(v) { p.edit().putBoolean("clockfix", v).apply() }
-    var scaleMode: Int
-        get() = i("scalemode", 0)
-        set(v) { pi("scalemode", v) }
-    var satsLoaded: Boolean
-        get() = p.getBoolean("satsloaded", false)
-        set(v) { p.edit().putBoolean("satsloaded", v).apply() }
-
-    fun satName(hi: Int): String? {
-        for (ln in s("satnames", "").lines()) {
-            val a = ln.split("|", limit = 2)
-            if (a.size == 2 && a[0].toIntOrNull() == hi && a[1].isNotBlank()) return a[1]
-        }
-        return null
-    }
-
-    fun saveSatNames(m: Map<Int, String>) {
-        ps("satnames", m.entries.joinToString("\n") { "${it.key}|${it.value.replace('\n', ' ')}" })
-        p.edit().putBoolean("satsloaded", true).apply()
-    }
-
-    fun favs(): MutableMap<String, Int> {
-        val m = mutableMapOf<String, Int>()
-        for (ln in s("favs", "").lines()) {
-            val a = ln.split("|")
-            if (a.size == 2) { val v = a[1].toIntOrNull(); if (v != null && v != 0) m[a[0]] = v }
-        }
-        return m
-    }
-
-    fun saveFavs(m: Map<String, Int>) {
-        ps("favs", m.entries.filter { it.value != 0 }.joinToString("\n") { "${it.key}|${it.value}" })
-    }
-
     var lastIdx: Int
         get() = i("last", 0)
         set(v) { pi("last", v) }
@@ -240,10 +159,7 @@ class Store(ctx: Context) {
                         idx, a[1],
                         a.getOrNull(2)?.toIntOrNull() ?: -1,
                         a.getOrNull(3)?.toIntOrNull() ?: -1,
-                        a.getOrNull(4)?.toIntOrNull() ?: -1,
-                        a.getOrNull(5) == "1",
-                        a.getOrNull(6)?.toIntOrNull() ?: -1,
-                        a.getOrNull(7) ?: ""
+                        a.getOrNull(4)?.toIntOrNull() ?: -1
                     )
                 }
             }
@@ -251,7 +167,7 @@ class Store(ctx: Context) {
         }
         set(v) {
             ps("channels", v.joinToString("\n") {
-                "${it.idx}|${it.name.replace('\n', ' ').replace('|', '/')}|${it.id}|${it.handle}|${it.tp}|${if (it.isRadio) 1 else 0}|${it.num}|${it.sid.replace('|', '/')}"
+                "${it.idx}|${it.name.replace('\n', ' ').replace('|', '/')}|${it.id}|${it.handle}|${it.tp}"
             })
         }
 
@@ -273,16 +189,6 @@ class Store(ctx: Context) {
 
     fun url(idx: Int): String =
         if (idx == 0) "http://$host:$streamPort/live/" else "http://$host:$streamPort/live/$idx"
-
-    /**
-     * رابط البث: لو فيه بروفايل رسيفر نشط نستخدم قالبه (Availink أو Enigma2 أو غيره)،
-     * وإلا نرجع للسلوك القديم: رقم القناة الحقيقي (id) إن وُجد، وإلا ترتيبها في القائمة.
-     */
-    fun url(ch: Channel): String {
-        val prof = Profiles.active(app)
-        if (prof != null && prof.template.isNotBlank() && prof.host.isNotBlank()) return Profiles.buildUrl(prof, ch)
-        return url(if (ch.id >= 0) ch.id else ch.idx)
-    }
 
     fun isHeavy(idx: Int, m: Map<Int, Rate>): Boolean {
         val r = m[idx] ?: return false
@@ -351,13 +257,6 @@ class MainActivity : AppCompatActivity() {
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     private val allReceiverName = "القناة الحالية في الرسيفر"
 
-    /**
-     * صفّ مثبّت فوق القائمة للقناة أو المحطة الشغالة في الرسيفر.
-     * مش جزء من التخزين ولا من الترقيم، ومش بيتحسب في أي عملية على القنوات.
-     */
-    private val PINNED_IDX = -777
-    @Volatile private var pinned: Channel? = null
-
     private lateinit var store: Store
     private lateinit var libVLC: LibVLC
     private lateinit var player: MediaPlayer
@@ -369,20 +268,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nowPlaying: TextView
     private lateinit var btnMute: TextView
     private lateinit var btnBuf: TextView
-    private lateinit var btnPlay: TextView
-    private lateinit var btnPlayPanel: TextView
-    private var userPaused = false
-    private val catNames = arrayOf("أخبار", "رياضة", "دراما", "أفلام", "وثائقي", "ديني")
-    private val catIcons = arrayOf("📰", "⚽", "🎭", "🎬", "🌍", "🕌")
-    private var catFilter = -1          // -1 الكل، 0..5 تصنيف، 9 كل المفضلات
-    private var typeFilter = 0          // 0 = تلفزيون، 1 = راديو
-    private var touchLocked = false
-    private var lockOverlay: View? = null
-    private var favs: MutableMap<String, Int> = mutableMapOf()
-    private lateinit var chipsBar: android.widget.HorizontalScrollView
-    private lateinit var typeBar: LinearLayout
-    private val chips = ArrayList<TextView>()
-    private val typeBtns = ArrayList<TextView>()
     private lateinit var btnPrevOv: TextView
     private lateinit var btnNextOv: TextView
     private lateinit var adapter: ChannelAdapter
@@ -393,24 +278,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabs: LinearLayout
     private lateinit var tabRemote: TextView
     private lateinit var tabView: TextView
-    private lateinit var pager: SimplePager
+    private lateinit var pager: ViewPager2
     private lateinit var remotePage: RemoteView
     private lateinit var btnOrient: TextView
-    private lateinit var btnAspect: TextView
-    private lateinit var topBar: LinearLayout
-    private lateinit var btnListOv: TextView
-    private lateinit var btnRec: TextView
-    private lateinit var btnShot: TextView
-    private lateinit var btnPip: TextView
-    private lateinit var radioStage: RadioStage
-    private lateinit var pipCard: RadioPipCard
-    private lateinit var radioBadge: RadioBadge
-    private var overlayList: ChannelOverlay? = null
-    private var pipMode = false
-    private var pendingCapture = 0
-    private var scanCancel = false
     private var currentPage = 0
-    private var licState: License.State? = null
     private var overlay: FrameLayout? = null
     private var videoHome: ViewGroup? = null
     private var videoIndex = 0
@@ -421,7 +292,6 @@ class MainActivity : AppCompatActivity() {
     private var logoTarget = ""
     private var tvTp = -1
     private var sameTpOnly = false
-    private var lastRadio = false
     @Volatile private var switchToken = 0
     private val rxExec = java.util.concurrent.Executors.newSingleThreadExecutor()
 
@@ -453,59 +323,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** نتيجة إذن التقاط الشاشة: نشغّل خدمة التسجيل أو نأخذ لقطة. */
-    private val askCapture = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
-        val d = res.data
-        if (res.resultCode == Activity.RESULT_OK && d != null) {
-            val i = Intent(this, ScreenCaptureService::class.java).apply {
-                action = if (pendingCapture == 2) ScreenCaptureService.ACTION_SHOT else ScreenCaptureService.ACTION_START
-                putExtra(ScreenCaptureService.EXTRA_CODE, res.resultCode)
-                putExtra(ScreenCaptureService.EXTRA_DATA, d)
-            }
-            try {
-                ContextCompat.startForegroundService(this, i)
-            } catch (e: Exception) {
-                toast("تعذّر بدء التقاط الشاشة")
-            }
-        } else {
-            toast("تم إلغاء إذن التقاط الشاشة")
-        }
-    }
-
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun toast(t: String) = Toast.makeText(this, t, Toast.LENGTH_SHORT).show()
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        if (Build.VERSION.SDK_INT >= 28) {
-            val at = window.attributes
-            at.layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-            window.attributes = at
-        }
         store = Store(this)
-        // البروفايل النشط هو المصدر: نزامن الآيبي والبورت مع الإعدادات القديمة
-        Profiles.active(this)?.let { pf ->
-            if (pf.host.isNotBlank()) {
-                store.host = pf.host
-                if (pf.protocol == Protocols.AVAILINK) store.webPort = pf.port
-                ReceiverApi.reset()
-            }
-        }
-        // 1.4.4: تنظيف محطات الراديو القديمة اللي اتخزنت بأسماء قنوات التلفزيون (خلل 1.4.3)
-        run {
-            val tv = store.channels.filter { !it.isRadio }
-            val rd = store.channels.filter { it.isRadio }
-            if (rd.isNotEmpty() && tv.isNotEmpty()) {
-                val tvn = tv.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() }.toSet()
-                val hits = rd.count { tvn.contains(it.name.lowercase().replace(Regex("\\s+"), " ").trim()) }
-                if (hits * 4 >= rd.size * 3) {
-                    store.channels = tv
-                    store.radioCount = 0
-                }
-            }
-        }
         rates = store.rates()
-        favs = store.favs()
         libVLC = LibVLC(this, ArrayList<String>())
         player = MediaPlayer(libVLC)
         player.setEventListener { e ->
@@ -527,70 +351,18 @@ class MainActivity : AppCompatActivity() {
         videoBox.addView(vlcLayout, FrameLayout.LayoutParams(MATCH, MATCH))
         spinner = ProgressBar(this).apply { visibility = View.GONE }
         videoBox.addView(spinner, FrameLayout.LayoutParams(dp(48), dp(48), Gravity.CENTER))
-        radioStage = RadioStage(this).apply { visibility = View.GONE }
-        videoBox.addView(radioStage, FrameLayout.LayoutParams(MATCH, MATCH))
-        // كارت الراديو في صورة داخل صورة: بيغطي النافذة بدل آخر صورة تلفزيون مجمّدة
-        pipCard = RadioPipCard(this).apply { visibility = View.GONE }
-        videoBox.addView(pipCard, FrameLayout.LayoutParams(MATCH, MATCH))
-        // شارة عائمة صغيرة: بتتبدّل بين الصورة وكلمة «راديو» + اسم المحطة ورقمها
-        radioBadge = RadioBadge(this).apply {
-            visibility = View.GONE
-            alpha = 0.82f
-            onCorner = { c -> store.badgeCorner = c }
-        }
-        videoBox.addView(radioBadge, FrameLayout.LayoutParams(WRAP, WRAP))
         nowPlaying = TextView(this).apply {
             setTextColor(Color.WHITE)
             setBackgroundColor(Color.parseColor("#99000000"))
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
         videoBox.addView(nowPlaying, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
-        topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
+        val btnFull = TextView(this).apply {
+            text = "⛶"; textSize = 26f; setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { toggleFullscreen() }
         }
-        fun topBtn(t: String, size: Float, a: () -> Unit): TextView = TextView(this).apply {
-            text = t; textSize = size; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            setPadding(dp(9), dp(3), dp(9), dp(3))
-            background = UiKit.grad(this@MainActivity, Color.parseColor("#B3101020"), Color.parseColor("#B3000000"),
-                Color.parseColor("#66FFFFFF"), false, 18)
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                a()
-            }
-        }
-        fun topLp() = LinearLayout.LayoutParams(WRAP, WRAP).apply { marginStart = dp(4) }
-        btnListOv = topBtn("☰", 17f) { toggleChannelOverlay() }
-        btnRec = topBtn("⏺", 15f) { if (ScreenCaptureService.recording) stopCapture() else startCapture(true) }
-        btnShot = topBtn("📷", 14f) { startCapture(false) }
-        btnPip = topBtn("⧉", 16f) { enterPip() }
-        topBar.addView(btnListOv, topLp())
-        topBar.addView(btnRec, topLp())
-        topBar.addView(btnShot, topLp())
-        topBar.addView(btnPip, topLp())
-        topBar.addView(topBtn("⛶", 17f) { toggleFullscreen() }, topLp())
-        videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.RIGHT).apply {
-            topMargin = dp(2); rightMargin = dp(4)
-        })
-        btnAspect = TextView(this).apply {
-            text = "◫"; textSize = 22f; setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            setOnClickListener { cycleScale() }
-        }
-        videoBox.addView(btnAspect, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.LEFT))
-        btnPlay = TextView(this).apply {
-            text = "⏹"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            background = UiKit.grad(this@MainActivity, Color.parseColor("#B3303050"), Color.parseColor("#B3101020"),
-                Color.parseColor("#66FFFFFF"), false, 30)
-            setPadding(dp(22), dp(6), dp(22), dp(6))
-            setOnClickListener { performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP); togglePlay(); revealPlay() }
-        }
-        videoBox.addView(btnPlay, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = dp(8)
-        })
-        btnPlay.alpha = 0.45f
-        videoBox.setOnClickListener { revealPlay() }
-        setupVideoGestures()
+        videoBox.addView(btnFull, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
         btnPrevOv = TextView(this).apply {
             text = "‹"; textSize = 48f; setTextColor(Color.WHITE); visibility = View.GONE
             setPadding(dp(16), 0, dp(16), 0); setOnClickListener { step(-1) }
@@ -616,11 +388,6 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(4), dp(12), dp(4))
             setOnClickListener { a() }
         }
-        header.addView(android.widget.ImageView(this).apply {
-            setImageResource(R.drawable.ic_whatsapp)
-            setPadding(dp(4), dp(4), dp(4), dp(4))
-            setOnClickListener { openWhatsapp() }
-        }, LinearLayout.LayoutParams(dp(40), dp(40)))
         header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
         header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
@@ -663,8 +430,6 @@ class MainActivity : AppCompatActivity() {
         row1.addView(btnMute, lp())
         row1.addView(btn("صوت −") { vol(AudioManager.ADJUST_LOWER) }, lp())
         row1.addView(btn("صوت +") { vol(AudioManager.ADJUST_RAISE) }, lp())
-        btnPlayPanel = btn("") { togglePlay() }
-        row1.addView(btnPlayPanel, lp())
         panel.addView(row1)
 
         val row2 = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
@@ -706,74 +471,11 @@ class MainActivity : AppCompatActivity() {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = this@MainActivity.adapter
         }
-        chipsBar = android.widget.HorizontalScrollView(this).apply {
-            isHorizontalScrollBarEnabled = false
-            layoutDirection = View.LAYOUT_DIRECTION_RTL
-        }
-        val chipRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-        }
-        val rel = catNames.size - 1
-        val chipDefs = listOf(
-            Pair("الكل", -1),
-            Pair("${catIcons[rel]} ${catNames[rel]}", rel),
-            Pair("★ المفضلة", 9)
-        ) + catNames.indices.filter { it != rel }.map { Pair("${catIcons[it]} ${catNames[it]}", it) }
-        for ((label, code) in chipDefs) {
-            val t = TextView(this).apply {
-                text = label; textSize = 13f; gravity = Gravity.CENTER
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                tag = code
-                setOnClickListener { catFilter = code; updateChips(); refreshList() }
-            }
-            chips.add(t)
-            chipRow.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(3), 0, dp(3), 0) })
-        }
-        chipsBar.addView(chipRow)
-        typeBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        for ((i, label) in listOf("📺 تلفزيون", "📻 راديو").withIndex()) {
-            val t = TextView(this).apply {
-                text = label; textSize = 13f; gravity = Gravity.CENTER
-                typeface = Typeface.DEFAULT_BOLD
-                setPadding(dp(14), dp(6), dp(14), dp(6))
-                setOnClickListener { switchType(i) }
-            }
-            typeBtns.add(t)
-            typeBar.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(3), dp(2), dp(3), dp(2)) })
-        }
-        val btnFetchList = TextView(this).apply {
-            text = "⟳"; textSize = 17f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                chooseFetch()
-            }
-        }
-        val btnDelList = TextView(this).apply {
-            text = "🗑"; textSize = 14f; setTextColor(Color.parseColor("#EF9A9A")); gravity = Gravity.CENTER
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnClickListener {
-                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-                confirmDelete(typeFilter == 1)
-            }
-        }
-        typeBar.addView(btnFetchList, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(2), 0, dp(2), 0) })
-        typeBar.addView(btnDelList, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(2), 0, dp(6), 0) })
-        root.addView(typeBar, LinearLayout.LayoutParams(MATCH, WRAP))
-        root.addView(chipsBar, LinearLayout.LayoutParams(MATCH, WRAP))
-        updateChips()
-        updateTypeBtns()
         root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
         remotePage = RemoteView(this, object : RemoteView.Host {
             override fun requestLogo(name: String) { logoTarget = name; pickLogo.launch(arrayOf("image/*")) }
             override fun remoteVisible(): Boolean = started
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
-            override fun streaming(): Boolean = viewerOpened && !stopped
         })
 
         tabs = LinearLayout(this).apply {
@@ -792,8 +494,12 @@ class MainActivity : AppCompatActivity() {
         tabs.addView(tabRemote)
         tabs.addView(tabView)
 
-        pager = SimplePager(this, listOf(remotePage, root))
-        pager.onPageChanged = { pos -> onPageChanged(pos) }
+        pager = ViewPager2(this)
+        pager.adapter = PagesAdapter(listOf(remotePage, root))
+        pager.offscreenPageLimit = 1
+        pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
+            override fun onPageSelected(position: Int) { onPageChanged(position) }
+        })
 
         val all = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -817,23 +523,13 @@ class MainActivity : AppCompatActivity() {
                 if (fullscreen) toggleFullscreen() else confirmExit()
             }
         })
-
-        ScreenCaptureService.listener = { e -> runOnUiThread { onCaptureEvent(e) } }
     }
 
     override fun onStart() {
         super.onStart()
-        val lic = License.check(this)
-        licState = lic
-        if (!lic.active) {
-            startActivity(Intent(this, ActivationActivity::class.java))
-            return
-        }
-        if (lic.kind == "trial") toast("تجربة مجانية: " + License.remaining(lic))
         started = true
-        player.attachViews(vlcLayout, null, false, false)
-        applyScale()
-        if (::radioStage.isInitialized) radioStage.setActive(true)
+        player.attachViews(vlcLayout, null, false, true)
+        player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
         if (!scanning) current?.let { play(it) }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else checkReceiverOnStart()
@@ -844,16 +540,10 @@ class MainActivity : AppCompatActivity() {
         started = false
         stopPlayback()
         player.detachViews()
-        // مفيش حركة ولا مؤقّتات في الخلفية
-        if (::radioStage.isInitialized) radioStage.setActive(false)
-        if (::radioBadge.isInitialized) radioBadge.setActive(false)
-        if (::pipCard.isInitialized) pipCard.setActive(false)
     }
 
     override fun onDestroy() {
         super.onDestroy()
-        if (::radioBadge.isInitialized) radioBadge.release()
-        ScreenCaptureService.listener = null
         if (isFinishing) ReceiverApi.logoutShared()
         player.release()
         libVLC.release()
@@ -861,7 +551,6 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(c: Configuration) {
         super.onConfigurationChanged(c)
-        if (pipMode) return
         if (currentPage == 1 && store.orientMode == 0) {
             if (c.orientation == Configuration.ORIENTATION_LANDSCAPE) enterVideoFullscreen(false)
             else if (fullscreen) exitVideoFullscreen()
@@ -872,111 +561,14 @@ class MainActivity : AppCompatActivity() {
 
     private fun allChannels(): List<Channel> = listOf(Channel(0, allReceiverName)) + store.channels
 
-    /** مفتاح المفضلة: نفس صيغة النسخ السابقة للتلفزيون، وبادئة مختلفة للراديو حتى لا يتعارضا. */
-    private fun favKey(c: Channel) = when {
-        c.isRadio && c.id >= 0 -> "ri${c.id}"
-        c.isRadio -> "rx${c.idx}"
-        c.id >= 0 -> "i${c.id}"
-        else -> "x${c.idx}"
-    }
-    private fun favMask(c: Channel): Int = favs[favKey(c)] ?: 0
-
-    private fun catOk(c: Channel): Boolean {
-        if (catFilter == -1 || c.idx == 0) return true
-        val m = favMask(c)
-        return if (catFilter == 9) m != 0 else (((m shr catFilter) and 1) == 1)
-    }
-
-    private fun updateTypeBtns() {
-        for ((i, t) in typeBtns.withIndex()) {
-            val sel = i == typeFilter
-            t.setTextColor(if (sel) Color.BLACK else Color.WHITE)
-            t.background = if (sel)
-                UiKit.grad(this, Color.parseColor("#FFB74D"), Color.parseColor("#F57C00"), Color.parseColor("#FFE0B2"), false, 20)
-            else
-                UiKit.grad(this, Color.parseColor("#3A3D5C"), Color.parseColor("#262840"), Color.parseColor("#55587A"), false, 20)
-        }
-    }
-
-    private fun updateChips() {
-        for (t in chips) {
-            val sel = (t.tag as Int) == catFilter
-            t.setTextColor(if (sel) Color.BLACK else Color.WHITE)
-            t.background = if (sel)
-                UiKit.grad(this, Color.parseColor("#FFB74D"), Color.parseColor("#F57C00"), Color.parseColor("#FFE0B2"), false, 20)
-            else
-                UiKit.grad(this, Color.parseColor("#3A3D5C"), Color.parseColor("#262840"), Color.parseColor("#55587A"), false, 20)
-        }
-    }
-
-    private fun editCats(c: Channel) {
-        var mask = favMask(c)
-        val labels = Array(catNames.size) { "${catIcons[it]} ${catNames[it]}" }
-        val checked = BooleanArray(catNames.size) { ((mask shr it) and 1) == 1 }
-        AlertDialog.Builder(this)
-            .setTitle(c.name.trim())
-            .setMultiChoiceItems(labels, checked) { _, which, on ->
-                mask = if (on) mask or (1 shl which) else mask and (1 shl which).inv()
-            }
-            .setPositiveButton("حفظ") { _, _ ->
-                val k = favKey(c)
-                if (mask == 0) favs.remove(k) else favs[k] = mask
-                store.saveFavs(favs)
-                refreshList()
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    /** قائمة التلفزيون وحدها، أو محطات الراديو وحدها. */
-    private fun typeList(radio: Boolean): List<Channel> = store.channels.filter { it.isRadio == radio }
-
-    @Volatile private var numCache: Map<Int, Int> = emptyMap()
-
-    /** أرقام كل قائمة تبدأ من ١، تُحسب مرة واحدة عند كل تحديث. */
-    private fun rebuildNumbers() {
-        val m = HashMap<Int, Int>()
-        store.channels.filter { !it.isRadio }.forEachIndexed { i, c -> m[c.idx] = i + 1 }
-        store.channels.filter { it.isRadio }.forEachIndexed { i, c -> m[c.idx] = i + 1 }
-        numCache = m
-    }
-
-    /** رقم القناة داخل قائمتها: يبدأ من ١ ولا يتكرر داخل القائمة. */
-    private fun numberOf(c: Channel): Int = numCache[c.idx] ?: (if (c.num > 0) c.num else c.idx)
-
-    private fun items(): List<Channel> {
-        val radio = typeFilter == 1
-        val base = if (radio) typeList(true) else listOf(Channel(0, allReceiverName)) + typeList(false)
-        val list = base.filter { c ->
-            (filter.isBlank() || c.name.contains(filter, true) || numberOf(c).toString() == filter.trim()) &&
-                !(store.hideHeavy && c.idx != 0 && store.isHeavy(c.idx, rates)) &&
-                (!sameTpOnly || tvTp < 0 || c.idx == 0 || c.tp == tvTp) &&
-                catOk(c)
-        }
-        val pin = pinnedFor(radio, list) ?: return list
-        return listOf(pin) + list
-    }
-
-    /**
-     * القناة الشغالة تتثبّت أول القائمة — بشرط إنها من نفس التبويب،
-     * وإنها مش موجودة في القائمة أصلًا (عشان ما تتكرّرش).
-     */
-    private fun pinnedFor(radio: Boolean, list: List<Channel>): Channel? {
-        val p = pinned ?: return null
-        if (p.name.isBlank()) return null
-        if (p.isRadio != radio) return null
-        val key = p.name.trim().lowercase().replace(Regex("\\s+"), " ")
-        val dup = list.any { c ->
-            c.idx != 0 && ((p.id >= 0 && c.id >= 0 && c.id == p.id) ||
-                c.name.trim().lowercase().replace(Regex("\\s+"), " ") == key)
-        }
-        return if (dup) null else p
+    private fun items(): List<Channel> = allChannels().filter { c ->
+        (filter.isBlank() || c.name.contains(filter, true) || c.idx.toString() == filter.trim()) &&
+            !(store.hideHeavy && store.isHeavy(c.idx, rates)) &&
+            (!sameTpOnly || tvTp < 0 || c.idx == 0 || c.tp == tvTp)
     }
 
     private fun refreshList() {
-        rebuildNumbers()
         adapter.submit(items(), rates, store.thresholdKbps, current?.idx ?: -1)
-        updateRadioStage()
     }
 
     private fun copyText(t: String) {
@@ -1026,37 +618,17 @@ class MainActivity : AppCompatActivity() {
                 return@thread
             }
             runOnUiThread { refreshTvInfo(); remotePage.refreshNow() }
-            if (!store.imported) {
-                importFromReceiver(2, true)
-            } else {
-                // ٥) لا نجلب القنوات مرتين إلا لو تغيّر عددها على الرسيفر
-                val api = ReceiverApi.shared(this)
-                var need = false
-                try {
-                    val tvN = api.fetchCount(false)
-                    if (tvN != null) {
-                        if (store.tvCount >= 0 && tvN != store.tvCount) need = true else store.tvCount = tvN
-                    }
-                    // عدد الراديو ما بيتقاسش بنفس الطريقة (القائمة بتتعلّم أو بتتجاب صراحة)
-                } catch (e: Exception) { }
-                if (need) importFromReceiver(2, true)
-            }
+            if (!store.imported) importFromReceiver(true)
         }
     }
 
     private fun onPageChanged(pos: Int) {
-        pager.isUserInputEnabled = pos == 0
-        if (pos == 1 && licState?.viewing == false) {
-            toast("خطتك الحالية بدون المشاهدة. للترقية راسل المطوّر عبر واتساب 💬")
-            pager.currentItem = 0
-            return
-        }
         currentPage = pos
         selectTab(pos)
         refreshHeader()
         if (pos == 1) {
             viewerOpened = true
-            if (stopped && started && !userPaused) current?.let { startStream(it) }
+            if (stopped && started) current?.let { startStream(it) }
         } else {
             remotePage.refreshNow()
         }
@@ -1078,43 +650,17 @@ class MainActivity : AppCompatActivity() {
         thread { if (!Discovery.reachable(store.host, store.webPort)) autoDiscover(true) }
     }
 
-    private var loginErrorShown = false
-
-    /** سبب فشل الدخول على الرسيفر، أو null لو الدخول سليم. */
-    private fun loginProblem(api: ReceiverApi): String? {
-        val r = api.lastLogin ?: return null
-        if (r.code in 200..399) return null
-        return when (r.code) {
-            401, 403 -> "اسم المستخدم أو الباسورد غير صحيح، راجعها في الإعدادات"
-            -1 -> "تعذّر الوصول للرسيفر: ${r.body}"
-            else -> "الرسيفر رفض الدخول (${r.code})"
-        }
-    }
-
     private fun refreshTvInfo() {
         thread {
-            val api = ReceiverApi.shared(this)
-            val cur = api.currentChannel()
-            val err = loginProblem(api)
-            runOnUiThread {
-                updateHeader(cur)
-                if (cur == null && err != null && !loginErrorShown) {
-                    loginErrorShown = true
-                    toast(err)
-                }
-            }
+            val cur = ReceiverApi.shared(this).currentChannel()
+            runOnUiThread { updateHeader(cur) }
         }
     }
 
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات",
-            "جلب القنوات من الرسيفر", "حذف كل قنوات التلفزيون", "حذف كل محطات الراديو",
-            "تسجيل الشاشة أو لقطة", "صورة داخل صورة",
-            "ريموت Qmax GX6605", "ريموت Google TV", "ذراع الألعاب",
-            "ضبط الطبق", "مشاركة صور وفيديو", "تشخيص الرسيفر", "الاشتراك والتفعيل",
-            "طريقة التشغيل", "عن البرنامج والمطوّر",
-            "الرسيفر والبروفايلات", "الريموت المبرمج", "مسح الشبكة على مراحل", "خروج"
+            "الريموت", "المشاهدة", "الإعدادات", "ريموت Google TV", "ذراع الألعاب", "ضبط الطبق",
+            "مشاركة صور وفيديو", "تشخيص الرسيفر", "طريقة التشغيل", "عن البرنامج والمطوّر", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
@@ -1123,33 +669,17 @@ class MainActivity : AppCompatActivity() {
                     0 -> pager.currentItem = 0
                     1 -> pager.currentItem = 1
                     2 -> showSettings()
-                    3 -> chooseFetch()
-                    4 -> confirmDelete(false)
-                    5 -> confirmDelete(true)
-                    6 -> chooseCapture()
-                    7 -> enterPip()
-                    8 -> startActivity(Intent(this, GmRemoteActivity::class.java))
-                    9 -> startActivity(Intent(this, TvRemoteActivity::class.java))
-                    10 -> startActivity(Intent(this, GamepadActivity::class.java))
-                    11 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
-                    12 -> startActivity(Intent(this, MediaShareActivity::class.java))
-                    13 -> startActivity(Intent(this, DiagActivity::class.java))
-                    14 -> startActivity(Intent(this, ActivationActivity::class.java))
-                    15 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
-                    16 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    17 -> startActivity(Intent(this, ProfileActivity::class.java))
-                    18 -> startActivity(Intent(this, RemoteMapActivity::class.java))
-                    19 -> startActivity(Intent(this, ScanActivity::class.java))
-                    20 -> confirmExit()
+                    3 -> startActivity(Intent(this, TvRemoteActivity::class.java))
+                    4 -> startActivity(Intent(this, GamepadActivity::class.java))
+                    5 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
+                    6 -> startActivity(Intent(this, MediaShareActivity::class.java))
+                    7 -> startActivity(Intent(this, DiagActivity::class.java))
+                    8 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
+                    9 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    10 -> confirmExit()
                 }
             }
             .show()
-    }
-
-    private fun openWhatsapp() {
-        val msg = "السلام عليكم، بخصوص تطبيق SatLiveMas.\nكود الجهاز: " + License.deviceCode(this)
-        val uri = android.net.Uri.parse("https://wa.me/" + License.WA_NUMBER + "?text=" + android.net.Uri.encode(msg))
-        try { startActivity(Intent(Intent.ACTION_VIEW, uri)) } catch (e: Exception) { toast("تعذّر فتح واتساب") }
     }
 
     private fun confirmExit() {
@@ -1185,21 +715,13 @@ class MainActivity : AppCompatActivity() {
 
     /** userPick=true: المستخدم اختار قناة؛ نضغط رقمها على ريموت الرسيفر (لو الوضع "مع التلفاز") ونشغّل البث فوراً. */
     private fun play(ch: Channel, userPick: Boolean = false) {
-        if (userPick) userPaused = false
         if (userPick && ch.idx != 0) {
             if (store.syncReceiver) {
                 val token = ++switchToken
                 rxExec.execute {
-                    val api = ReceiverApi.shared(this)
-                    // ٣) نضبط الرسيفر على راديو أو تلفزيون أولاً، ثم نرسل رقم القناة
-                    ensureReceiverMode(api, ch.isRadio)
-                    val sameTp = !ch.isRadio && ch.tp >= 0 && ch.tp == tvTp
-                    var ok = false
-                    if (sameTp) ok = api.switchChannel(ch).ok
-                    val num = if (ch.num > 0) ch.num else numberOf(ch)
-                    if (!ok) ok = api.sendChannelNumber(num, store.okAfterDigits) { token != switchToken }
+                    val ok = ReceiverApi.shared(this).sendChannelNumber(ch.idx, store.okAfterDigits) { token != switchToken }
                     if (ok && ch.tp >= 0) runOnUiThread { tvTp = ch.tp; refreshList() }
-                    if (ok && token == switchToken) runOnUiThread { remotePage.refreshNow() }
+                    if (ok) { try { Thread.sleep(2500) } catch (e: Exception) { }; runOnUiThread { remotePage.refreshNow() } }
                 }
             } else if (ch.tp >= 0 && tvTp >= 0 && ch.tp != tvTp) {
                 toast("هذه القناة على تردد مختلف عن قناة التلفاز، قد تتأثر أو لا تعمل")
@@ -1208,265 +730,31 @@ class MainActivity : AppCompatActivity() {
         startStream(ch)
     }
 
-    /**
-     * يضبط الرسيفر على تلفزيون أو راديو قبل اختيار القناة.
-     * الوضع بقى مقروء من رد الرسيفر نفسه (service في /json/channel/current) وبيتحدّث مع كل قراءة،
-     * فما بنضغطش tv_radio إلا لو الوضع مختلف فعلاً، وما بنستناش وقت ثابت:
-     * بنضغط ونتابع لحد ما الرسيفر يقول إنه اتغيّر (كان 600ms ثابتة بتتضاف لكل تغيير قناة).
-     */
-    /**
-     * الصفّ المثبّت: بث القناة الشغّالة من الرابط اللي من غير رقم (live/)،
-     * يعني اللي الرسيفر عارضه دلوقتي — ومن غير أي أمر تغيير قناة.
-     * لو المشاهدة لسه ما اتفتحتش، الضغط بيحدّث بيانات القناة وبس.
-     */
-    private fun playPinned() {
-        val p = pinned ?: return
-        if (!viewerOpened) {
-            refreshTvInfo()
-            toast("القناة الشغّالة: ${p.name}")
-            return
-        }
-        userPaused = false
-        stopped = false
-        // idx = 0 معناها رابط /live بدون رقم (نفس صفّ «القناة الحالية في الرسيفر»)
-        startStream(Channel(0, p.name, p.id, -1, p.tp, p.isRadio, 0))
-    }
-
-    private fun ensureReceiverMode(api: ReceiverApi, radio: Boolean) {
-        val want = if (radio) 1 else 0
-        val known = store.rxMode
-        if (known == want) return          // آخر قراءة من الرسيفر تقول الوضع مطابق
-        if (known < 0 && !radio) return    // مش معروف والتلفزيون هو الأصل، فلا نضغط بلا داعٍ
-        api.switchMode(if (radio) 2 else 1, null) { false }
-    }
-
     private fun startStream(ch: Channel) {
-        if (!viewerOpened || userPaused) return
-        if (licState?.viewing == false) return
+        if (!viewerOpened) return
         handler.removeCallbacksAndMessages(null)
         current = ch
         store.lastIdx = ch.idx
         stopped = false
-        // سطح الفيديو لازم يكون ظاهر قبل بدء التشغيل، وإلا أول إطار ممكن يضيع بعد الراديو
-        vlcLayout.visibility = if (ch.isRadio) View.GONE else View.VISIBLE
         nowPlaying.text = ch.name
         playName = ch.name.trim()
         refreshHeader()
-        val sameTp = !ch.isRadio && ch.tp >= 0 && ch.tp == tvTp
-        val ms = if (sameTp) minOf(store.bufferFor(ch.idx, rates), 1200) else store.bufferFor(ch.idx, rates)
-        val m = Media(libVLC, Uri.parse(store.url(ch)))
-        m.setHWDecoderEnabled(!store.swDecode, false)
-        if (store.clockFix) {
-            m.addOption(":clock-jitter=0")
-            m.addOption(":clock-synchro=0")
-        }
+        val ms = store.bufferFor(ch.idx, rates)
+        val m = Media(libVLC, Uri.parse(store.url(ch.idx)))
+        m.setHWDecoderEnabled(true, false)
         m.addOption(":network-caching=$ms")
         m.addOption(":live-caching=$ms")
-        player.stop()
         player.setMedia(m)
         m.release()
         player.play()
         spinner.visibility = View.VISIBLE
-        updatePlayButtons()
         adapter.setCurrent(ch.idx)
-        updateRadioStage()
     }
 
     private fun stopPlayback() {
         stopped = true
         handler.removeCallbacksAndMessages(null)
         player.stop()
-        updatePlayButtons()
-        updateRadioStage()
-    }
-
-    private val fadeRunnable = Runnable { btnPlay.animate().alpha(playBaseAlpha()).setDuration(400).start() }
-
-    private fun playBaseAlpha() = if (fullscreen) 0.18f else 0.45f
-
-    /** يُظهر زر التشغيل/الإيقاف لحظياً عند لمس الفيديو ثم يبهت من جديد. */
-    private fun revealPlay() {
-        btnPlay.animate().cancel()
-        btnPlay.alpha = 0.95f
-        window.decorView.removeCallbacks(fadeRunnable)
-        window.decorView.postDelayed(fadeRunnable, 2500)
-    }
-
-    // ───── إيماءات الفيديو: صوت يمين، سطوع شمال، دبل تاب تشغيل، ضغط مطوّل قفل ─────
-
-    private var gStartX = 0f
-    private var gStartY = 0f
-    private var gLastY = 0f
-    private var gMode = 0          // 0 لا شيء، 1 صوت، 2 سطوع
-    private var hintView: TextView? = null
-
-    private var tapCount = 0
-    private var lastTapAt = 0L
-    private val tapAction = Runnable {
-        if (tapCount == 2) {
-            window.decorView.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            togglePlay()
-            revealPlay()
-        }
-        tapCount = 0
-    }
-
-    /** ضغطة تُظهر زر التشغيل، ضغطتان تشغيل/إيقاف، ثلاث ضغطات متتابعة قفل أو فتح اللمس. */
-    private fun onVideoTap() {
-        val now = System.currentTimeMillis()
-        if (now - lastTapAt > 520) tapCount = 0
-        tapCount++
-        lastTapAt = now
-        revealPlay()
-        window.decorView.removeCallbacks(tapAction)
-        when {
-            tapCount >= 3 -> {
-                tapCount = 0
-                window.decorView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-                setTouchLock(!touchLocked)
-            }
-            tapCount == 2 -> window.decorView.postDelayed(tapAction, 360)
-        }
-    }
-
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun setupVideoGestures() {
-        videoBox.setOnTouchListener { v, e ->
-            if (touchLocked) return@setOnTouchListener true
-            when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> { gStartX = e.x; gStartY = e.y; gLastY = e.y; gMode = 0 }
-                MotionEvent.ACTION_MOVE -> {
-                    val dx = e.x - gStartX
-                    val dy = e.y - gStartY
-                    if (gMode == 0 && kotlin.math.abs(dy) > dp(24) && kotlin.math.abs(dy) > kotlin.math.abs(dx) * 1.5f) {
-                        gMode = if (e.x > v.width / 2f) 1 else 2
-                        gLastY = e.y
-                    }
-                    if (gMode != 0) {
-                        val unit = dp(20).toFloat()
-                        val steps = ((gLastY - e.y) / unit).toInt()
-                        if (steps != 0) {
-                            gLastY -= steps * unit
-                            if (gMode == 1) {
-                                val dir = if (steps > 0) AudioManager.ADJUST_RAISE else AudioManager.ADJUST_LOWER
-                                repeat(kotlin.math.abs(steps)) { vol(dir) }
-                                showHint(if (steps > 0) "🔊 صوت +" else "🔉 صوت −")
-                            } else {
-                                changeBrightness(steps * 0.04f)
-                            }
-                        }
-                        return@setOnTouchListener true
-                    }
-                }
-                MotionEvent.ACTION_UP -> {
-                    val still = kotlin.math.abs(e.x - gStartX) < dp(12) && kotlin.math.abs(e.y - gStartY) < dp(12)
-                    if (gMode == 0 && still) onVideoTap()
-                    gMode = 0
-                }
-                MotionEvent.ACTION_CANCEL -> gMode = 0
-            }
-            true
-        }
-    }
-
-    private fun changeBrightness(d: Float) {
-        val cur = window.attributes.screenBrightness
-        val base = if (cur < 0f) 0.5f else cur
-        val v = (base + d).coerceIn(0.05f, 1f)
-        val lp = window.attributes
-        lp.screenBrightness = v
-        window.attributes = lp
-        showHint("☀ ${(v * 100).toInt()}%")
-    }
-
-    private fun showHint(t: String) {
-        val tv = hintView ?: TextView(this).apply {
-            setTextColor(Color.WHITE); textSize = 15f
-            background = UiKit.grad(this@MainActivity, Color.parseColor("#CC101010"), Color.parseColor("#99000000"), Color.parseColor("#66FFFFFF"), false, 20)
-            setPadding(dp(16), dp(8), dp(16), dp(8))
-        }.also {
-            videoBox.addView(it, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
-            hintView = it
-        }
-        tv.text = t
-        tv.bringToFront()
-        tv.visibility = View.VISIBLE
-        tv.animate().cancel()
-        tv.alpha = 1f
-        tv.animate().alpha(0f).setStartDelay(800).setDuration(300).withEndAction { tv.visibility = View.GONE }.start()
-    }
-
-    private fun setTouchLock(on: Boolean) {
-        touchLocked = on
-        if (on) {
-            if (lockOverlay == null) {
-                val ov = FrameLayout(this).apply {
-                    // خفيف جداً عشان ما يغطّيش الصورة، والمؤشر نفسه صغير فوق
-                    setBackgroundColor(Color.parseColor("#1A000000"))
-                    isClickable = true
-                }
-                // ٦) ثلاث ضغطات متتابعة على الشاشة المقفلة تفتح القفل من جديد
-                var taps = 0
-                var lastAt = 0L
-                ov.setOnTouchListener { _, e ->
-                    if (e.actionMasked == MotionEvent.ACTION_UP) {
-                        val now = System.currentTimeMillis()
-                        if (now - lastAt > 600) taps = 0
-                        taps++
-                        lastAt = now
-                        if (taps >= 3) {
-                            taps = 0
-                            setTouchLock(false)
-                        }
-                    }
-                    false
-                }
-                val b = TextView(this).apply {
-                    text = "🔒 مقفول • ٣ ضغطات للفتح"
-                    textSize = 11f; setTextColor(Color.parseColor("#FFE0B2")); gravity = Gravity.CENTER
-                    background = UiKit.grad(this@MainActivity, Color.parseColor("#B3222222"), Color.parseColor("#B3111111"), Color.parseColor("#66FFB74D"), false, 30)
-                    setPadding(dp(10), dp(4), dp(10), dp(4))
-                    setOnClickListener { setTouchLock(false) }
-                }
-                ov.addView(b, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                    topMargin = dp(6)
-                })
-                videoBox.addView(ov, FrameLayout.LayoutParams(MATCH, MATCH))
-                lockOverlay = ov
-            }
-            // القفل بيخلي الصورة نضيفة: شريط صغير فوق بس، والأزرار بتختفي لحد الفتح
-            topBar.visibility = View.GONE
-            btnAspect.visibility = View.GONE
-            showHint("🔒 اللمس مقفل — ٣ ضغطات تفتحه")
-        } else {
-            lockOverlay?.let { videoBox.removeView(it) }
-            lockOverlay = null
-            if (!pipMode) {
-                topBar.visibility = View.VISIBLE
-                btnAspect.visibility = View.VISIBLE
-            }
-            showHint("🔓 اللمس مفتوح")
-        }
-    }
-
-    private fun updatePlayButtons() {
-        btnPlay.text = if (stopped) "▶" else "⏹"
-        btnPlayPanel.text = if (stopped) "▶ تشغيل" else "⏹ إيقاف"
-    }
-
-    /** إيقاف/تشغيل البث يدوياً: بعد الإيقاف لا يعيد التطبيق تشغيله تلقائياً. */
-    private fun togglePlay() {
-        if (!stopped) {
-            userPaused = true
-            stopPlayback()
-            spinner.visibility = View.GONE
-            playName = ""
-            refreshHeader()
-        } else {
-            userPaused = false
-            current?.let { startStream(it) }
-        }
-        updatePlayButtons()
     }
 
     private fun onPlayerEvent(type: Int, buffering: Float) {
@@ -1484,7 +772,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun step(d: Int) {
-        val chs = items().filter { it.idx != 0 && it.idx != PINNED_IDX }.ifEmpty { store.channels }
+        val chs = store.channels.filter { !(store.hideHeavy && store.isHeavy(it.idx, rates)) }
+            .ifEmpty { store.channels }
         val i = chs.indexOfFirst { it.idx == current?.idx }
         val n = if (i < 0) 0 else (i + d + chs.size) % chs.size
         play(chs[n], true)
@@ -1513,62 +802,43 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** ملء الشاشة لعرض القناة: نخفي كل ما حول الفيديو ونكبّره دون نقل نافذته (نقلها كان يسبب شاشة سوداء). */
+    /** ملء الشاشة لعرض القناة فقط: ننقل نافذة الفيديو وحدها فوق كل شيء. */
     private fun enterVideoFullscreen(forceLandscape: Boolean) {
-        if (fullscreen || pipMode) return
+        if (fullscreen) return
         fullscreen = true
-        header.visibility = View.GONE
-        tabs.visibility = View.GONE
-        panel.visibility = View.GONE
-        chipsBar.visibility = View.GONE
-        typeBar.visibility = View.GONE
-        list.visibility = View.GONE
-        (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = MATCH; videoBox.layoutParams = it }
+        player.detachViews()
+        val parent = videoBox.parent as? ViewGroup
+        videoHome = parent
+        videoIndex = parent?.indexOfChild(videoBox) ?: 0
+        parent?.removeView(videoBox)
+        val ov = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        ov.addView(videoBox, FrameLayout.LayoutParams(MATCH, MATCH))
+        window.decorView.findViewById<ViewGroup>(android.R.id.content).addView(ov, ViewGroup.LayoutParams(MATCH, MATCH))
+        overlay = ov
         btnPrevOv.visibility = View.VISIBLE
         btnNextOv.visibility = View.VISIBLE
         pager.isUserInputEnabled = false
-        remotePage.visibility = View.GONE
         setBars(false)
         if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        btnPlay.alpha = playBaseAlpha()
-        // ٧) في العرض الأفقي الكامل تظهر قائمة القنوات الشفافة، وتُغلق بعد الاختيار
-        window.decorView.post { showChannelOverlay() }
+        player.attachViews(vlcLayout, null, false, true)
+        player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
     }
 
     private fun exitVideoFullscreen() {
         if (!fullscreen) return
         fullscreen = false
-        header.visibility = View.VISIBLE
-        tabs.visibility = View.VISIBLE
-        panel.visibility = View.VISIBLE
-        chipsBar.visibility = View.VISIBLE
-        typeBar.visibility = View.VISIBLE
-        list.visibility = View.VISIBLE
-        (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = dp(230); videoBox.layoutParams = it }
+        player.detachViews()
+        val ov = overlay
+        ov?.removeView(videoBox)
+        (ov?.parent as? ViewGroup)?.removeView(ov)
+        overlay = null
+        videoHome?.addView(videoBox, videoIndex.coerceAtLeast(0), LinearLayout.LayoutParams(MATCH, dp(230)))
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
-        pager.isUserInputEnabled = currentPage == 0
-        remotePage.visibility = View.VISIBLE
+        pager.isUserInputEnabled = true
         setBars(true)
-        hideChannelOverlay()
-        btnPlay.alpha = playBaseAlpha()
-    }
-
-    private val scaleTypes = arrayOf(
-        MediaPlayer.ScaleType.SURFACE_BEST_FIT, MediaPlayer.ScaleType.SURFACE_FIT_SCREEN,
-        MediaPlayer.ScaleType.SURFACE_FILL, MediaPlayer.ScaleType.SURFACE_16_9,
-        MediaPlayer.ScaleType.SURFACE_4_3, MediaPlayer.ScaleType.SURFACE_ORIGINAL
-    )
-    private val scaleNames = arrayOf("ملاءمة", "ملء بالقص", "تمديد", "16:9", "4:3", "الحجم الأصلي")
-
-    private fun applyScale() {
-        try { player.setVideoScale(scaleTypes[store.scaleMode.coerceIn(0, scaleTypes.size - 1)]) } catch (e: Exception) { }
-    }
-
-    private fun cycleScale() {
-        store.scaleMode = (store.scaleMode + 1) % scaleTypes.size
-        applyScale()
-        toast("الشاشة: ${scaleNames[store.scaleMode]}")
+        player.attachViews(vlcLayout, null, false, true)
+        player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
     }
 
     private fun toggleFullscreen() {
@@ -1640,30 +910,9 @@ class MainActivity : AppCompatActivity() {
         if (cur == null) {
             tvName = ""
         } else {
-            // الرسيفر بيقول وضعه في service: 1 تلفزيون، 2 راديو — نحدّث معرفتنا بدل التخمين
-            if (cur.service == 2) store.rxMode = 1 else if (cur.service == 1) store.rxMode = 0
             val changed = tvTp != cur.tp
             tvTp = cur.tp
             tvName = cur.name.trim().replace(Regex("\\s+"), " ")
-            // القناة الشغالة على الرسيفر بتظهر مثبّتة أول القائمة (اسمها ومعرّفها وخدمتها)
-            val nm = cur.name.trim().replace(Regex("\\s+"), " ")
-            if (nm.isNotEmpty()) {
-                val key = nm.lowercase()
-                val isRadio = when {
-                    cur.service == 2 -> true
-                    cur.service == 1 -> false
-                    else -> store.channels.any { it.isRadio && it.name.trim().lowercase() == key }
-                }
-                val pin = Channel(PINNED_IDX, nm, cur.id, -1, cur.tp, isRadio, 0)
-                val old = pinned
-                if (old == null || old.name != pin.name || old.id != pin.id || old.isRadio != pin.isRadio || old.tp != pin.tp) {
-                    pinned = pin
-                    refreshList()
-                }
-            } else if (pinned != null) {
-                pinned = null
-                refreshList()
-            }
             if (changed) refreshList()
         }
         refreshHeader()
@@ -1711,12 +960,6 @@ class MainActivity : AppCompatActivity() {
         ll.addView(cbSync)
         val cbOk = CheckBox(this).apply { text = "إرسال OK بعد رقم القناة"; isChecked = store.okAfterDigits }
         ll.addView(cbOk)
-        val cbSw = CheckBox(this).apply { text = "فك الترميز برمجياً (جرّبه إذا تقطعت الصورة)"; isChecked = store.swDecode }
-        ll.addView(cbSw)
-        val cbClk = CheckBox(this).apply { text = "تحسين مزامنة الساعة (يساعد أحياناً في التقطيع)"; isChecked = store.clockFix }
-        ll.addView(cbClk)
-        val cbBadge = CheckBox(this).apply { text = "شارة الراديو العائمة فوق شاشة المحطة"; isChecked = store.radioBadge }
-        ll.addView(cbBadge)
         ll.addView(MaterialButton(this).apply {
             text = "بحث تلقائي عن الرسيفر"
             setOnClickListener { settingsDialog?.dismiss(); toast("جارٍ البحث…"); autoDiscover(false) }
@@ -1727,7 +970,7 @@ class MainActivity : AppCompatActivity() {
         })
         ll.addView(MaterialButton(this).apply {
             text = "استيراد القنوات من الرسيفر"
-            setOnClickListener { store.useIds = cbIds.isChecked; settingsDialog?.dismiss(); chooseFetch() }
+            setOnClickListener { store.useIds = cbIds.isChecked; settingsDialog?.dismiss(); importFromReceiver() }
         })
         ll.addView(MaterialButton(this).apply {
             text = "استيراد قنوات من ملف M3U"
@@ -1760,38 +1003,16 @@ class MainActivity : AppCompatActivity() {
                 store.useIds = cbIds.isChecked
                 store.syncReceiver = cbSync.isChecked
                 store.okAfterDigits = cbOk.isChecked
-                store.swDecode = cbSw.isChecked
-                store.clockFix = cbClk.isChecked
-                store.radioBadge = cbBadge.isChecked
                 ReceiverApi.reset()
-                loginErrorShown = false
                 updateToggleLabels()
                 refreshList()
-                updateRadioStage()
                 current?.let { play(it) }
             }
             .setNegativeButton("إلغاء", null)
             .show()
     }
 
-    private fun chooseFetch() {
-        val opts = arrayOf(
-            "قنوات التلفزيون فقط", "محطات الراديو فقط", "التلفزيون والراديو معاً",
-            "تعلّم قائمة الراديو بالمسح (أبطأ لكنه يشتغل لو القائمة مش بترجع)"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("جلب القنوات من الرسيفر")
-            .setItems(opts) { _, which ->
-                if (which == 3) learnRadioList() else importFromReceiver(which)
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    /** mode: 0 تلفزيون فقط، 1 راديو فقط، 2 الاثنان معاً. */
-    private fun importFromReceiver(mode: Int = 2, silent: Boolean = false) {
-        val wantTv = mode == 0 || mode == 2
-        val wantRadio = mode == 1 || mode == 2
+    private fun importFromReceiver(silent: Boolean = false) {
         val dlg: AlertDialog? = if (silent) null else AlertDialog.Builder(this)
             .setTitle("قراءة القنوات من الرسيفر")
             .setMessage("جارٍ الاتصال…")
@@ -1800,49 +1021,15 @@ class MainActivity : AppCompatActivity() {
         thread {
             val api = ReceiverApi.shared(this)
             val dbg = StringBuilder()
-            val sats = HashMap<Int, String>()
-            val progress = { n: Int -> if (dlg != null) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة…") } }
-            // ٠) نحفظ وضع الرسيفر وقناته قبل أي تبديل، ونرجّعهم مهما حصل
-            val saved = try { api.saveState() } catch (e: Exception) { null }
-            var tv: List<ApiChannel> = emptyList()
-            var radio: List<ApiChannel> = emptyList()
-            try {
-                // ١) التلفزيون: القائمة بتتبع وضع الرسيفر، فلازم يكون على التلفزيون الأول
-                if (wantTv) {
-                    api.switchMode(1, dbg)
-                    tv = try {
-                        api.fetchChannels(progress, dbg, sats)
-                    } catch (e: Exception) {
-                        dbg.append(e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
-                        emptyList<ApiChannel>()
-                    }
-                }
-                // أسماء التلفزيون نمرّرها لطلب الراديو حتى نرفض أي رد هو قائمة التلفزيون نفسها
-                val tvNames = HashSet<String>()
-                if (wantTv) {
-                    tvNames.addAll(api.normalizedNames(tv))
-                } else {
-                    tvNames.addAll(store.channels.filter { !it.isRadio }.map { it.name.lowercase().replace(Regex("\\s+"), " ").trim() })
-                }
-                // ٢) الراديو: مسار الوضع الأول — نحوّل للراديو ونقرأ، لأن ده المجرّب على جهازه
-                if (wantRadio) {
-                    api.switchMode(2, dbg)
-                    radio = try {
-                        fetchRadioList(api, progress, dbg, tvNames)
-                    } catch (e: Exception) {
-                        dbg.append("radio: " + e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
-                        emptyList<ApiChannel>()
-                    }
-                }
-            } finally {
-                // ٣) نرجّع وضع الرسيفر وقناته زي ما كانوا، حتى لو الجلب فشل أو اتلغى
-                try { api.restoreState(saved, dbg) } catch (e: Exception) {
-                    dbg.append("restore: " + e.javaClass.simpleName + ": " + (e.message ?: "") + "\n")
-                }
+            val list = try {
+                api.fetchChannels({ n -> if (dlg != null) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة…") } }, dbg)
+            } catch (e: Exception) {
+                dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
+                emptyList()
             }
             runOnUiThread {
                 if (dlg != null && dlg.isShowing) dlg.dismiss()
-                if ((wantTv && tv.isEmpty()) && (wantRadio && radio.isEmpty())) {
+                if (list.isEmpty()) {
                     if (silent) {
                         toast("تعذّر جلب القنوات تلقائياً، جرّبها من الإعدادات")
                     } else {
@@ -1854,168 +1041,17 @@ class MainActivity : AppCompatActivity() {
                             .setPositiveButton("حسناً", null)
                             .show()
                     }
-                    return@runOnUiThread
-                }
-                val before = store.channels
-                val newTv = tv.map {
-                    Channel(
-                        if (store.useIds && it.id >= 0) it.id else it.pos,
-                        it.name, it.id, it.handle, it.tp, false, it.pos
-                    )
-                }
-                // ترقيم الراديو يُزاح بعيداً عن أرقام التلفزيون حتى لا يتعارض الاثنان في التخزين
-                val newRadio = radio.map {
-                    Channel(
-                        (if (store.useIds && it.id >= 0) it.id else it.pos) + 10000,
-                        it.name, it.id, it.handle, it.tp, true, it.pos
-                    )
-                }
-                // لو رجع الجلب فاضي (رفض الرسيفر أو مفيش محطات) نسيبه زي ما هو ولا نمسح قائمة شغالة
-                val tvFinal = if (wantTv && newTv.isNotEmpty()) newTv else before.filter { !it.isRadio }
-                val radioFinal = if (wantRadio && newRadio.isNotEmpty()) newRadio else before.filter { it.isRadio }
-                val after = tvFinal + radioFinal
-                fun diff(a: List<Channel>, b: List<Channel>) = a.size != b.size ||
-                    a.zip(b).any { it.first.idx != it.second.idx || it.first.name != it.second.name }
-                val changed = (wantTv && diff(before.filter { !it.isRadio }, newTv)) ||
-                    (wantRadio && diff(before.filter { it.isRadio }, newRadio))
-                store.channels = after
-                store.imported = true
-                if (wantTv && newTv.isNotEmpty()) store.tvCount = newTv.size
-                if (wantRadio && newRadio.isNotEmpty()) store.radioCount = newRadio.size
-                if (wantTv && sats.isNotEmpty()) store.saveSatNames(sats)
-                if (changed) {
+                } else {
+                    store.channels = list.map { Channel(if (store.useIds && it.id >= 0) it.id else it.pos, it.name, it.id, it.handle, it.tp) }
+                    store.imported = true
                     rates.clear()
                     store.saveRates(rates)
-                }
-                if (wantTv && tv.isEmpty()) toast("لم أجد قنوات تلفزيون")
-                if (wantRadio && radio.isEmpty()) toast("لم أجد محطات راديو على الرسيفر، والقائمة القديمة زي ما هي")
-                val last = store.lastIdx
-                current = allChannels().firstOrNull { it.idx == last } ?: store.channels.firstOrNull()
-                refreshList()
-                refreshOverlay()
-                if (!silent) toast("تم جلب ${after.size} قناة ومحطة")
-                remotePage.refreshNow()
-                if (started && !scanning) current?.let { play(it) }
-            }
-        }
-    }
-
-    /**
-     * قائمة الراديو على رسيفرات Availink: القائمة بتتبع وضع الرسيفر نفسه (service: 1 تلفزيون، 2 راديو)،
-     * مفيش معامل في الطلب بيغيّرها. الترتيب: وضع الراديو (المجرّب على جهازه)، ثم service=2،
-     * ثم service=0 مع فصل العناصر بالخدمة. لو كل ده رجع قائمة التلفزيون، نرجّع فاضي.
-     */
-    private fun fetchRadioList(
-        api: ReceiverApi, progress: (Int) -> Unit, dbg: StringBuilder, tvNames: Set<String>
-    ): List<ApiChannel> {
-        // ١) مسار الوضع (المجرّب على جهازه): الرسيفر بيتحوّل للراديو قبل النداء، والقائمة بتتبع الوضع
-        val mode = api.fetchList(null, progress, dbg)
-        if (mode.isNotEmpty() && !looksLikeTv(mode, tvNames)) {
-            dbg.append("الراديو من وضع الرسيفر: ${mode.size}\n")
-            return mode.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
-        }
-        dbg.append("وضع الراديو رجع ${mode.size} عنصر ومش راديو\n")
-
-        // ٢) service=2 مباشرة (احتياطي)
-        val s2 = api.fetchList(2, progress, dbg)
-        if (s2.isNotEmpty() && !looksLikeTv(s2, tvNames)) {
-            dbg.append("الراديو من service=2: ${s2.size}\n")
-            return s2.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
-        }
-        dbg.append("service=2 رجع ${s2.size} عنصر ومش راديو\n")
-
-        // ٢) service=0 (كل الخدمات) ثم نفصل بالحقل service جوه كل عنصر
-        val s0 = api.fetchList(0, progress, dbg)
-        if (s0.isNotEmpty()) {
-            val only = s0.filter { it.service == 2 || (it.service < 0 && it.isRadio) }
-            if (only.isNotEmpty() && !looksLikeTv(only, tvNames)) {
-                dbg.append("الراديو من service=0: ${only.size} من ${s0.size}\n")
-                return only.mapIndexed { i, c -> c.copy(pos = i + 1, isRadio = true) }
-            }
-            dbg.append("service=0 رجع ${s0.size} عنصر ومفيش فيهم راديو\n")
-        }
-
-        dbg.append("كل محاولات الراديو رجعت قائمة التلفزيون أو فاضية\n")
-        return emptyList()
-    }
-
-    /** هل الرد هو قائمة التلفزيون نفسها؟ */
-    private fun looksLikeTv(got: List<ApiChannel>, tvNames: Set<String>): Boolean {
-        if (tvNames.isEmpty() || got.isEmpty()) return false
-        val hits = got.count { tvNames.contains(it.name.lowercase().replace(Regex("\\s+"), " ").trim()) }
-        return hits * 4 >= got.size * 3
-    }
-
-    /** حل أخير: تعلّم محطات الراديو بالمسح — يحوّل الرسيفر للراديو ويجرّب الأرقام ويقرأ اسم كل محطة. */
-    private fun learnRadioList() {
-        AlertDialog.Builder(this)
-            .setTitle("تعلّم قائمة الراديو بالمسح")
-            .setMessage(
-                "التطبيق هيحوّل الرسيفر للراديو، وبعدين يجرّب الأرقام من ١ لآخر رقم ويقرأ اسم كل محطة من الرسيفر نفسه، " +
-                    "وبعدها يرجّع وضعك وقناتك زي ما كانوا.\n\nالوقت المتوقع من دقيقتين لخمس دقائق. تقدر توقف في أي لحظة " +
-                    "وكل اللي اتجمع هيتحفظ."
-            )
-            .setPositiveButton("ابدأ") { _, _ -> runRadioScan() }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    private fun runRadioScan() {
-        val api = ReceiverApi.shared(this)
-        scanCancel = false
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("مسح محطات الراديو")
-            .setMessage("…")
-            .setCancelable(false)
-            .setNegativeButton("إيقاف") { _, _ -> scanCancel = true }
-            .create()
-        dlg.show()
-        thread {
-            val dbg = StringBuilder()
-            val saved = try { api.saveState() } catch (e: Exception) { null }
-            val found = LinkedHashMap<Int, ApiChannel>()
-            var total = 0
-            try {
-                api.switchMode(2, dbg)
-                // الأرقام دي مجرد تلميح لآخر الرقم اللي نجرّبه، مش عدد نثق فيه
-                total = api.serviceCount(dbg) ?: api.listNum(dbg) ?: 0
-                if (total <= 0) total = 300
-                if (total > 900) total = 900
-                var lastId = -2
-                for (n in 1..total) {
-                    if (scanCancel) break
-                    val done = n
-                    runOnUiThread { if (dlg.isShowing) dlg.setMessage("أجرّب رقم $done من $total — لقيت ${found.size} محطة") }
-                    api.sendChannelNumber(n, store.okAfterDigits) { scanCancel }
-                    try { Thread.sleep(260) } catch (e: Exception) { }
-                    val cur = api.currentChannel() ?: continue
-                    val nm = cur.name.trim()
-                    if (nm.isEmpty()) continue
-                    if (cur.id == lastId) continue
-                    lastId = cur.id
-                    if (!found.containsKey(n)) {
-                        found[n] = ApiChannel(n, cur.id, nm, -1, cur.tp, -1, true)
-                    }
-                }
-            } catch (e: Exception) {
-                dbg.append("scan: " + (e.message ?: ""))
-            } finally {
-                // مهما حصل — حتى لو المسح اتوقف في النص — نرجّع وضع الرسيفر وقناته
-                try { api.restoreState(saved, dbg) } catch (e: Exception) { }
-            }
-            runOnUiThread {
-                if (dlg.isShowing) dlg.dismiss()
-                if (found.isEmpty()) {
-                    toast("لم أجد محطات. جرّب تاني والرسيفر شغّال على الراديو.")
-                } else {
-                    val radio = found.entries.map { e ->
-                        Channel(10000 + e.key, e.value.name, e.value.id, -1, e.value.tp, true, e.key)
-                    }
-                    store.channels = store.channels.filter { !it.isRadio } + radio
-                    store.radioCount = radio.size
+                    val last = store.lastIdx
+                    current = allChannels().firstOrNull { it.idx == last } ?: store.channels.first()
                     refreshList()
-                    refreshOverlay()
-                    toast("تم تعلّم ${radio.size} محطة راديو")
+                    toast("تم جلب ${list.size} قناة")
+                    remotePage.refreshNow()
+                    if (started && !scanning) current?.let { play(it) }
                 }
             }
         }
@@ -2038,7 +1074,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun scanAll() {
         if (scanning) return
-        val chs = items().filter { it.idx != 0 && it.idx != PINNED_IDX }
+        val chs = items().filter { it.idx != 0 }
         AlertDialog.Builder(this)
             .setTitle("فحص القنوات")
             .setMessage("هجرّب كل قناة حوالي ٥ ثوانٍ ويقيس معدل البث وانقطاعه، ويتوقف العرض أثناء الفحص (${chs.size} قناة ≈ ${chs.size * 6 / 60 + 1} دقيقة). القنوات الأعلى من الحد المحدد تتعلّم بتحذير ويزيد لها البفر تلقائياً.")
@@ -2078,7 +1114,7 @@ class MainActivity : AppCompatActivity() {
     private fun measure(ch: Channel): Rate {
         var c: HttpURLConnection? = null
         return try {
-            val conn = URL(store.url(ch)).openConnection() as HttpURLConnection
+            val conn = URL(store.url(ch.idx)).openConnection() as HttpURLConnection
             c = conn
             conn.connectTimeout = 6000
             conn.readTimeout = 6000
@@ -2106,280 +1142,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    // ───── فصل التلفزيون عن الراديو ─────
-
-    private fun switchType(i: Int) {
-        if (typeFilter == i) return
-        typeFilter = i
-        updateTypeBtns()
-        refreshList()
-        refreshOverlay()
-        updateRadioStage()
-    }
-
-    /**
-     * كل حاجة بتخص وضع الراديو: كارت الراديو، الفيديو المخفي، الشارة العائمة، وكارت صورة داخل صورة.
-     * الفيديو بيتشال خالص في وضع الراديو عشان ما تفضلش آخر صورة تلفزيون مجمّدة ورا الكارت.
-     */
-    private fun updateRadioStage() {
-        if (!::radioStage.isInitialized || !::pipCard.isInitialized || !::radioBadge.isInitialized) return
-        val ch = current
-        // تظهر شاشة الراديو حين تكون المحطة المشغّلة راديو، أو حين تكون قائمة الراديو مفتوحة ولا شيء يعمل
-        val radioNow = (ch != null && ch.idx != 0 && ch.isRadio) || (typeFilter == 1 && stopped)
-        val playing = ch != null && ch.isRadio && !stopped
-        val name = ch?.name?.trim().orEmpty()
-        val title = if (name.isEmpty()) "اختر محطة راديو" else name
-        val sub = if (ch != null && ch.idx != 0) "محطة رقم ${numberOf(ch)}" else "بث راديو مباشر"
-
-        vlcLayout.visibility = if (radioNow) View.GONE else View.VISIBLE
-
-        if (pipMode) {
-            radioStage.visibility = View.GONE
-            radioBadge.visibility = View.GONE
-            radioBadge.setActive(false)
-            pipCard.visibility = if (radioNow) View.VISIBLE else View.GONE
-            if (radioNow) {
-                pipCard.bind(title, sub)
-                pipCard.setPlaying(playing)
-                pipCard.setActive(true)
-                pipCard.setVolume(store.volEst)
-            } else {
-                pipCard.setActive(false)
-            }
-            return
-        }
-
-        pipCard.visibility = View.GONE
-        pipCard.setActive(false)
-        if (!radioNow) {
-            radioStage.visibility = View.GONE
-            radioBadge.visibility = View.GONE
-            radioBadge.setActive(false)
-            return
-        }
-        radioStage.visibility = View.VISIBLE
-        radioStage.bind(title, sub)
-        radioStage.setPlaying(playing)
-        radioStage.setVolume(store.volEst)
-        val showBadge = store.radioBadge
-        radioBadge.visibility = if (showBadge) View.VISIBLE else View.GONE
-        if (showBadge) {
-            radioBadge.bind(title, sub)
-            radioBadge.setPlaying(playing)
-            radioBadge.setActive(true)
-            radioBadge.applyCorner(store.badgeCorner)
-        } else {
-            radioBadge.setActive(false)
-        }
-    }
-
-    private fun confirmDelete(radio: Boolean) {
-        val what = if (radio) "كل محطات الراديو" else "كل قنوات التلفزيون"
-        val n = store.channels.count { it.isRadio == radio }
-        if (n == 0) {
-            toast("لا يوجد $what")
-            return
-        }
-        AlertDialog.Builder(this)
-            .setTitle("حذف $what")
-            .setMessage("سيتم حذف $n ${if (radio) "محطة" else "قناة"} من التطبيق فقط، والرسيفر لا يتأثر.\nهل تريد المتابعة؟")
-            .setPositiveButton("حذف") { _, _ -> deleteAll(radio) }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    private fun deleteAll(radio: Boolean) {
-        val removed = store.channels.filter { it.isRadio == radio }
-        if (removed.isEmpty()) return
-        val ids = removed.map { it.idx }.toSet()
-        store.channels = store.channels.filter { it.isRadio != radio }
-        rates.keys.removeAll { ids.contains(it) }
-        store.saveRates(rates)
-        if (radio) store.radioCount = 0 else store.tvCount = 0
-        if (current?.isRadio == radio) {
-            current = if (radio) typeList(true).firstOrNull() else typeList(false).firstOrNull()
-            if (current == null) {
-                stopPlayback()
-                nowPlaying.text = ""
-                playName = ""
-                refreshHeader()
-            }
-        }
-        refreshList()
-        refreshOverlay()
-        toast(if (radio) "تم حذف محطات الراديو" else "تم حذف قنوات التلفزيون")
-    }
-
-    // ───── قائمة القنوات الشفافة ─────
-
-    private fun toggleChannelOverlay() {
-        if (overlayList?.isShown == true) hideChannelOverlay() else showChannelOverlay()
-    }
-
-    private fun showChannelOverlay() {
-        if (pipMode) return
-        val ov = overlayList ?: ChannelOverlay(
-            this,
-            { ch -> numberOf(ch) },
-            { ch -> hideChannelOverlay(); play(ch, true) },
-            { hideChannelOverlay() }
-        ).also {
-            it.visibility = View.GONE
-            videoBox.addView(it, FrameLayout.LayoutParams(MATCH, MATCH))
-            overlayList = it
-        }
-        ov.show(items().filter { it.idx != PINNED_IDX }, if (typeFilter == 1) "📻 المحطات" else "📺 القنوات", current?.idx ?: -1)
-        ov.bringToFront()
-        topBar.bringToFront()
-    }
-
-    private fun hideChannelOverlay() {
-        overlayList?.hide()
-    }
-
-    private fun refreshOverlay() {
-        if (overlayList?.isShown == true) showChannelOverlay()
-    }
-
-    // ───── تسجيل الشاشة ولقطة الشاشة ─────
-
-    private fun chooseCapture() {
-        val opts = arrayOf(
-            if (ScreenCaptureService.recording) "إيقاف التسجيل" else "بدء تسجيل الشاشة",
-            "لقطة شاشة"
-        )
-        AlertDialog.Builder(this)
-            .setTitle("الشاشة")
-            .setItems(opts) { _, which ->
-                if (which == 0) {
-                    if (ScreenCaptureService.recording) stopCapture() else startCapture(true)
-                } else {
-                    startCapture(false)
-                }
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
-    }
-
-    private fun startCapture(record: Boolean) {
-        pendingCapture = if (record) 1 else 2
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 77)
-        }
-        if (Build.VERSION.SDK_INT < 29 &&
-            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), 78)
-        }
-        val mgr = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
-        try {
-            askCapture.launch(mgr.createScreenCaptureIntent())
-        } catch (e: Exception) {
-            toast("تعذّر طلب إذن التقاط الشاشة")
-        }
-    }
-
-    private fun stopCapture() {
-        try {
-            startService(Intent(this, ScreenCaptureService::class.java).setAction(ScreenCaptureService.ACTION_STOP))
-        } catch (e: Exception) {
-            toast("تعذّر إيقاف التسجيل")
-        }
-    }
-
-    private fun onCaptureEvent(e: String) {
-        when {
-            e == "rec-start" -> {
-                if (::btnRec.isInitialized) btnRec.setTextColor(Color.parseColor("#EF5350"))
-                toast("بدأ تسجيل الشاشة، أوقفه من نفس الزر")
-            }
-            e == "rec-stop" -> {
-                if (::btnRec.isInitialized) btnRec.setTextColor(Color.WHITE)
-                toast("تم حفظ التسجيل في الأفلام ← SatLive")
-            }
-            e == "shot-ok" -> toast("تم حفظ الصورة في الصور ← SatLive")
-            e == "shot-fail" -> toast("تعذّر حفظ الصورة")
-            e.startsWith("fail:") -> toast(e.removePrefix("fail:"))
-        }
-    }
-
-    // ───── صورة داخل صورة ─────
-
-    private fun enterPip() {
-        if (Build.VERSION.SDK_INT < 26) {
-            toast("الصورة داخل صورة تحتاج أندرويد ٨ أو أحدث")
-            return
-        }
-        if (stopped || current == null) {
-            toast("شغّل قناة أولاً")
-            return
-        }
-        try {
-            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
-        } catch (e: Exception) {
-            toast("تعذّر تفعيل الصورة داخل صورة")
-        }
-    }
-
-    override fun onUserLeaveHint() {
-        super.onUserLeaveHint()
-        if (store.pipAuto && !pipMode && !stopped && currentPage == 1 && Build.VERSION.SDK_INT >= 26) enterPip()
-    }
-
-    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
-        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
-        pipMode = isInPictureInPictureMode
-        if (isInPictureInPictureMode) {
-            // في صورة داخل صورة: الفيديو بس. مفيش قائمة ولا أزرار ولا أي عنصر فوق الصورة
-            header.visibility = View.GONE
-            tabs.visibility = View.GONE
-            panel.visibility = View.GONE
-            chipsBar.visibility = View.GONE
-            typeBar.visibility = View.GONE
-            list.visibility = View.GONE
-            topBar.visibility = View.GONE
-            btnAspect.visibility = View.GONE
-            nowPlaying.visibility = View.GONE
-            btnPlay.visibility = View.GONE
-            btnPrevOv.visibility = View.GONE
-            btnNextOv.visibility = View.GONE
-            hintView?.visibility = View.GONE
-            lockOverlay?.visibility = View.GONE
-            hideChannelOverlay()
-            overlayList?.visibility = View.GONE
-            (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = MATCH; videoBox.layoutParams = it }
-            // في وضع الراديو بيظهر كارت المحطة بدل آخر صورة تلفزيون
-            updateRadioStage()
-        } else {
-            topBar.visibility = View.VISIBLE
-            btnAspect.visibility = View.VISIBLE
-            nowPlaying.visibility = View.VISIBLE
-            btnPlay.visibility = View.VISIBLE
-            lockOverlay?.visibility = View.VISIBLE
-            if (fullscreen) {
-                btnPrevOv.visibility = View.VISIBLE
-                btnNextOv.visibility = View.VISIBLE
-            } else {
-                btnPrevOv.visibility = View.GONE
-                btnNextOv.visibility = View.GONE
-            }
-            updateRadioStage()
-            if (!fullscreen) {
-                header.visibility = View.VISIBLE
-                tabs.visibility = View.VISIBLE
-                panel.visibility = View.VISIBLE
-                chipsBar.visibility = View.VISIBLE
-                typeBar.visibility = View.VISIBLE
-                list.visibility = View.VISIBLE
-                (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let {
-                    it.height = dp(230); videoBox.layoutParams = it
-                }
-            }
-        }
-    }
-
     // ───── محوّل القائمة ─────
 
     inner class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.VH>() {
@@ -2395,7 +1157,7 @@ class MainActivity : AppCompatActivity() {
 
         fun setCurrent(c: Int) { cur = c; notifyDataSetChanged() }
 
-        inner class VH(val row: LinearLayout, val num: TextView, val name: TextView, val tags: TextView, val rate: TextView) :
+        inner class VH(val row: LinearLayout, val num: TextView, val name: TextView, val rate: TextView) :
             RecyclerView.ViewHolder(row)
 
         override fun onCreateViewHolder(p: ViewGroup, t: Int): VH {
@@ -2411,34 +1173,21 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(Color.parseColor("#FFB74D")); textSize = 14f; gravity = Gravity.CENTER
             }
             val name = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 16f }
-            val tags = TextView(ctx).apply { textSize = 13f; setPadding(dp(4), 0, dp(6), 0) }
             val rate = TextView(ctx).apply { textSize = 12f }
             row.addView(num, LinearLayout.LayoutParams(dp(36), WRAP))
             row.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f))
-            row.addView(tags, LinearLayout.LayoutParams(WRAP, WRAP))
             row.addView(rate, LinearLayout.LayoutParams(WRAP, WRAP))
-            return VH(row, num, name, tags, rate)
+            return VH(row, num, name, rate)
         }
 
         override fun getItemCount() = data.size
 
         override fun onBindViewHolder(h: VH, pos: Int) {
             val c = data[pos]
-            val isPin = c.idx == PINNED_IDX
-            h.num.text = when {
-                isPin -> "📡"
-                c.idx == 0 -> "●"
-                else -> numberOf(c).toString()
-            }
-            val sameTp = !isPin && tvTp >= 0 && c.tp == tvTp && c.idx != 0
+            h.num.text = if (c.idx == 0) "●" else c.idx.toString()
+            val sameTp = tvTp >= 0 && c.tp == tvTp && c.idx != 0
             h.name.text = (if (sameTp) "● " else "") + c.name
-            h.name.setTextColor(
-                when {
-                    isPin -> Color.parseColor("#FFD54F")
-                    sameTp -> Color.parseColor("#A5D6A7")
-                    else -> Color.WHITE
-                }
-            )
+            h.name.setTextColor(if (sameTp) Color.parseColor("#A5D6A7") else Color.WHITE)
             val r = rt[c.idx]
             if (r == null) {
                 h.rate.text = ""
@@ -2452,23 +1201,24 @@ class MainActivity : AppCompatActivity() {
                     h.rate.text = mb; h.rate.setTextColor(Color.parseColor("#66BB6A"))
                 }
             }
-            h.row.setBackgroundColor(
-                when {
-                    isPin -> Color.argb(56, 255, 179, 0)
-                    c.idx == cur -> Color.argb(51, 255, 152, 0)
-                    else -> Color.TRANSPARENT
-                }
-            )
-            val m = if (c.idx == 0 || isPin) 0 else favMask(c)
-            val sb = StringBuilder()
-            for (k in catIcons.indices) if (((m shr k) and 1) == 1) sb.append(catIcons[k])
-            // مؤشر صغير إن دي القناة الشغالة دلوقتي على الرسيفر
-            h.tags.text = if (isPin) "● مباشر" else sb.toString()
-            h.tags.setTextColor(if (isPin) Color.parseColor("#EF5350") else Color.parseColor("#9E9E9E"))
-            h.row.setOnClickListener {
-                if (isPin) playPinned() else play(c, true)
-            }
-            h.row.setOnLongClickListener { if (c.idx != 0 && !isPin) editCats(c); true }
+            h.row.setBackgroundColor(if (c.idx == cur) Color.argb(51, 255, 152, 0) else Color.TRANSPARENT)
+            h.row.setOnClickListener { play(c, true) }
         }
     }
+}
+
+class PagesAdapter(private val views: List<View>) : RecyclerView.Adapter<PagesAdapter.VH>() {
+    class VH(v: View) : RecyclerView.ViewHolder(v)
+
+    override fun getItemCount() = views.size
+    override fun getItemViewType(position: Int) = position
+
+    override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+        val v = views[viewType]
+        (v.parent as? ViewGroup)?.removeView(v)
+        v.layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        return VH(v)
+    }
+
+    override fun onBindViewHolder(holder: VH, position: Int) {}
 }
