@@ -34,6 +34,10 @@ class GxPageView(private val act: AppCompatActivity) : FrameLayout(act) {
         gm.useXml = prefs.getBoolean("xml", true)
         build()
         gm.onState = { s -> post { if (::tvStatus.isInitialized) tvStatus.text = s } }
+    }
+
+    /** يُنادى لما يُفتح التاب، فما نفتحش اتصال من أول تشغيل التطبيق. */
+    fun onShown() {
         if (etIp.text.isNotBlank() && !gm.ready) connect()
     }
 

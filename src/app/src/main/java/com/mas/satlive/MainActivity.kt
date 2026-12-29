@@ -828,6 +828,8 @@ class MainActivity : AppCompatActivity() {
             remotePage.refreshNow()
         }
         if (pos == 0 || pos == 1) startSyncPoll() else stopSyncPoll()
+        if (pos == 2) tvPage.onShown()
+        if (pos == 3) gxPage.onShown()
         applyOrientationForPage()
     }
 
@@ -988,7 +990,7 @@ class MainActivity : AppCompatActivity() {
                 rxExec.execute {
                     val api = ReceiverApi.shared(this)
                     // طلب تبديل واحد مباشر أسرع بكتير من ضغط أرقام القناة، ولو الرسيفر رفضه نرجع للأرقام.
-                    val direct = try { api.switchChannel(ch) } catch (e: Exception) { false }
+                    val direct = try { api.switchChannel(ch).ok } catch (e: Exception) { false }
                     var ok = direct
                     if (!ok) {
                         ok = api.sendChannelNumber(ch.idx, store.okAfterDigits) { token != switchToken }
