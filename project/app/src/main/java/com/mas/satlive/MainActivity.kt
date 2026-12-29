@@ -914,6 +914,8 @@ class MainActivity : AppCompatActivity() {
         all.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
         setContentView(all)
         selectTab(0)
+        // التطبيق بيفتح على تاب الريموت بالهوية مش بالرقم
+        pager.post { pager.goTo(pages.indexOf(remotePage).coerceAtLeast(0), false) }
 
         val last = store.lastIdx
         current = allChannels().firstOrNull { it.idx == last } ?: store.channels.first()
@@ -1335,15 +1337,20 @@ class MainActivity : AppCompatActivity() {
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
         icons.addView(fetchIcon("📺") {
+            // نفس مسار القائمة ☰ المعروف: اختيار النوع ثم الجلب
+            Log.i("SatLive", "زر 📺: جلب قنوات التلفزيون")
             typeFilter = 0
             updateTypeBtns()
             refreshList()
+            toast("جارٍ جلب قنوات التلفزيون…")
             importFromReceiver(0)
         }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         icons.addView(fetchIcon("📻") {
+            Log.i("SatLive", "زر 📻: جلب محطات الراديو")
             typeFilter = 1
             updateTypeBtns()
             refreshList()
+            toast("جارٍ جلب محطات الراديو…")
             importFromReceiver(1)
         }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         left.addView(icons, LinearLayout.LayoutParams(MATCH, WRAP))
