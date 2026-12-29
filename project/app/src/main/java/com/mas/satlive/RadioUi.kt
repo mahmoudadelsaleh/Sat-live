@@ -20,6 +20,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.content.Context
 import androidx.appcompat.app.AppCompatActivity
 import kotlin.math.abs
 import kotlin.math.sin
@@ -28,7 +29,7 @@ import kotlin.math.sin
 object RadioArt {
     private var cached: Bitmap? = null
 
-    fun circlePhoto(act: AppCompatActivity): Bitmap? {
+    fun circlePhoto(act: Context): Bitmap? {
         cached?.let { return it }
         val b = try {
             BitmapFactory.decodeResource(act.resources, DevInfo.PHOTO)
@@ -58,7 +59,7 @@ object RadioArt {
  * البطارية: المؤقّت بيشتغل بس لما الصوت شغّال والشريط ظاهر (setActive/setPlaying).
  */
 class EqView(
-    private val act: AppCompatActivity,
+    private val act: Context,
     private val bars: Int = 24,
     /** نسبة الارتفاع للعرض؛ 0 يعني نستخدم الارتفاع اللي بيحدده الأب. */
     private val ratio: Float = 0f

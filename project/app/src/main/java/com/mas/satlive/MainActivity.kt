@@ -918,7 +918,11 @@ class MainActivity : AppCompatActivity() {
         player.attachViews(vlcLayout, null, false, false)
         applyScale()
         if (::radioStage.isInitialized) radioStage.setActive(true)
-        if (!scanning) current?.let { play(it) }
+        // رجعنا من الأيقونة العائمة: نقفلها ونكمّل البث اللي شغّال زي ما هو
+        val cameFromFloat = RadioFloatService.running
+        if (cameFromFloat) RadioFloatService.stop(this)
+        RadioFloatService.onStopRequested = { stopPlayback() }
+        if (!scanning && !cameFromFloat) current?.let { play(it) }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else checkReceiverOnStart()
     }
@@ -927,8 +931,11 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         stopSyncPoll()
         started = false
-        stopPlayback()
-        player.detachViews()
+        // لو كارت المحطة العائم شغّال، البث بيفضل شغّال في الخلفية
+        if (!RadioFloatService.running) {
+            stopPlayback()
+            player.detachViews()
+        }
         // مفيش حركة ولا مؤقّتات في الخلفية
         if (::radioStage.isInitialized) radioStage.setActive(false)
         if (::radioBadge.isInitialized) radioBadge.setActive(false)
@@ -939,6 +946,7 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
         if (::radioBadge.isInitialized) radioBadge.release()
         ScreenCaptureService.listener = null
+        RadioFloatService.onStopRequested = null
         if (isFinishing) ReceiverApi.logoutShared()
         player.release()
         libVLC.release()
@@ -1765,9 +1773,26 @@ class MainActivity : AppCompatActivity() {
         val ch = current
         val isRadio = ch != null && ch.idx != 0 && ch.isRadio
         if (isRadio) {
-            store.radioBadge = !store.radioBadge
-            updateRadioStage()
-            toast(if (store.radioBadge) "كارت المحطة العائم ظاهر" else "تم إخفاء الكارت العائم")
+            // الراديو: أيقونة عائمة فوق التطبيقات + التطبيق يروح للخلفية والبث يفضل شغّال
+            if (!android.provider.Settings.canDrawOverlays(this)) {
+                toast("اسمح للتطبيق يعرض الأيقونة العائمة")
+                try {
+                    startActivity(
+                        Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (e: Exception) { }
+                return
+            }
+            if (RadioFloatService.running) {
+                RadioFloatService.stop(this)
+                toast("تم إخفاء الأيقونة العائمة")
+                return
+            }
+            RadioFloatService.start(this, ch.name.trim(), numberOf(ch).toString())
+            moveTaskToBack(true)
             return
         }
         val pipOk = Build.VERSION.SDK_INT >= 26 &&
@@ -1938,7 +1963,7 @@ class MainActivity : AppCompatActivity() {
                 if (t.isNullOrBlank()) toast("لا يوجد نص منسوخ") else importM3u(t)
             }
         })
-        val save = {
+        val save: () -> Unit = {
             store.host = fHost.text.toString()
             store.streamPort = fSp.text.toString().toIntOrNull() ?: 9891
             store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
