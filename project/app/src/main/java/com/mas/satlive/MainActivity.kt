@@ -1771,8 +1771,7 @@ class MainActivity : AppCompatActivity() {
         if (currentPage != 1) return
         if (fullscreen) { exitVideoFullscreen(); updateToggleLabels(); return }
         val ch = current
-        val isRadio = ch != null && ch.idx != 0 && ch.isRadio
-        if (isRadio) {
+        if (ch != null && ch.idx != 0 && ch.isRadio) {
             // الراديو: أيقونة عائمة فوق التطبيقات + التطبيق يروح للخلفية والبث يفضل شغّال
             if (!android.provider.Settings.canDrawOverlays(this)) {
                 toast("اسمح للتطبيق يعرض الأيقونة العائمة")
