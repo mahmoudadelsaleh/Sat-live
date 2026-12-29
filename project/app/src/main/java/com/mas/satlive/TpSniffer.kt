@@ -206,6 +206,16 @@ object LogoStore {
         if (f.exists()) BitmapFactory.decodeFile(f.path) else null
     } catch (e: Exception) { null }
 
+    /** يحفظ صورة جاهزة (شعار نزّلناه من الرسيفر) بنفس مفتاح الاسم. */
+    fun saveBitmap(ctx: Context, name: String, bmp: Bitmap): Boolean = try {
+        val sc = 256f / maxOf(bmp.width, bmp.height)
+        val out = Bitmap.createScaledBitmap(
+            bmp, (bmp.width * sc).toInt().coerceAtLeast(1), (bmp.height * sc).toInt().coerceAtLeast(1), true
+        )
+        FileOutputStream(file(ctx, name)).use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        true
+    } catch (e: Exception) { false }
+
     fun save(ctx: Context, name: String, uri: Uri): Boolean = try {
         val bmp = ctx.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
         if (bmp == null) false else {
