@@ -121,8 +121,10 @@ class RemoteView(
     private val poll = object : Runnable {
         override fun run() {
             val quiet = System.currentTimeMillis() - lastKeyAt > 1500
-            if (host.remoteVisible() && quiet) refreshNow()
-            h.postDelayed(this, if (host.streaming()) 20000L else 6000L)
+            // أثناء البث مفيش أي طلب من عندنا خالص — الرسيفر بيتفرّغ للبث.
+            // ضغطات الريموت مسموحة دايماً لأنها بطلب منه.
+            if (host.remoteVisible() && quiet && !host.streaming()) refreshNow()
+            h.postDelayed(this, 6000L)
         }
     }
 

@@ -1205,7 +1205,8 @@ class MainActivity : AppCompatActivity() {
             viewerOpened = true
             if (stopped && started && !userPaused) current?.let { startStream(it) }
         } else if (pos == 0) {
-            remotePage.refreshNow()
+            // أثناء البث مفيش طلب من عندنا؛ اللي معروف عن القناة موجود عندنا بالفعل
+            if (stopped) remotePage.refreshNow()
         }
         if (pos == 0 || pos == 1) startSyncPoll() else stopSyncPoll()
         if (pos == 2 && ::tvPage.isInitialized) tvPage.onShown()
@@ -1293,9 +1294,11 @@ class MainActivity : AppCompatActivity() {
     /** متابعة القناة الحالية كل ٦ ثوانٍ وانت على تاب الريموت أو المشاهدة. */
     private fun startSyncPoll() {
         stopSyncPoll()
+        // أثناء البث مفيش أي استعلام دوري: الرسيفر بيتفرّغ للبث، وأزرار الريموت شغّالة عادي
+        if (started && !stopped) return
         val r = object : Runnable {
             override fun run() {
-                if (started && !scanning) {
+                if (started && !scanning && stopped) {
                     thread {
                         val cur = try { ReceiverApi.shared(this@MainActivity).currentChannel() } catch (e: Exception) { null }
                         if (cur != null) runOnUiThread { onReceiverChannel(cur) }
@@ -1632,6 +1635,7 @@ class MainActivity : AppCompatActivity() {
         player.setMedia(m)
         m.release()
         player.play()
+        stopSyncPoll()
         spinner.visibility = View.VISIBLE
         updatePlayButtons()
         setCurrentEverywhere(ch.idx)
@@ -1640,6 +1644,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopPlayback() {
         stopped = true
+        if (currentPage == 0 || currentPage == 1) startSyncPoll()
         handler.removeCallbacksAndMessages(null)
         player.stop()
         updatePlayButtons()
