@@ -2064,6 +2064,8 @@ class MainActivity : AppCompatActivity() {
             .setCancelable(false)
             .create().also { it.show() }
         thread {
+          try {
+            Log.i("SatLive", "بدء الجلب: ${store.host}:${store.webPort}${store.webPath} mode=$mode")
             val api = ReceiverApi.shared(this)
             val dbg = StringBuilder()
             val sats = HashMap<Int, String>()
@@ -2172,8 +2174,21 @@ class MainActivity : AppCompatActivity() {
                 refreshList()
                 refreshOverlay()
                 if (!silent) toast("تم جلب ${after.size} قناة ومحطة")
+                Log.i("SatLive", "انتهى الجلب: tv=${tv.size} radio=${radio.size} محفوظ=${after.size}")
                 remotePage.refreshNow()
                 if (started && !scanning) current?.let { play(it) }
+            }
+            } catch (t: Throwable) {
+                // أي انهيار في مسار الجلب يظهر على الشاشة بدل ما التطبيق يقفل في صمت
+                Log.e("SatLive", "فشل مسح الجلب", t)
+                runOnUiThread {
+                    if (dlg != null && dlg.isShowing) dlg.dismiss()
+                    AlertDialog.Builder(this)
+                        .setTitle("تعذّر جلب القنوات")
+                        .setMessage("${t.javaClass.simpleName}: ${t.message ?: ""}\n\n" + (t.stackTrace.take(3).joinToString("\n") { it.toString() }))
+                        .setPositiveButton("حسناً", null)
+                        .show()
+                }
             }
         }
     }
