@@ -415,6 +415,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     fun refreshLogo() { setLogo(currentName) }
 
+    /** يستخدمها التطبيق لما يقرأ القناة الحالية بنفسه، عشان ما نكررش نفس الطلب. */
+    fun applyCurrentExternal(cur: CurChannel?) {
+        lastCur = cur
+        applyCurrent(cur)
+    }
+
     /**
      * الشعار: كان بيتقرأ من الملفات ويتفك ترميزه على الخيط الرئيسي مع كل تحديث للقناة.
      * بقى كاش في الذاكرة، وأول قراءة بتحصل في الخلفية والحرف الأول بيظهر فورًا.
@@ -463,6 +469,13 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         currentName = name
         tvName.text = name
         setLogo(name)
+        // شعار القناة من الرسيفر نفسه: محاولة واحدة لكل قناة، ولو مفيش نفضل على أول حرف.
+        if (LogoStore.load(act, name) == null) {
+            exec.execute {
+                val got = try { LogoFetch.ensure(act, api, cur.id, name) } catch (e: Exception) { false }
+                if (got) post { if (currentName == name) { logoCache.remove(name); refreshLogo() } }
+            }
+        }
         val chs = store.channels
         val pos = chs.indexOfFirst { (it.id >= 0 && it.id == cur.id) || norm(it.name) == norm(name) }
         tvNum.text = "رقم القناة: " + (if (pos >= 0) "${pos + 1}" else "—")

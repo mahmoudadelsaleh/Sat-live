@@ -101,6 +101,41 @@ class ReceiverApi(private val store: Store) {
         return r
     }
 
+    /** قراءة بايتات خام (للشعارات) بجلسة الرسيفر. */
+    private fun rawGet(path: String): ByteArray? {
+        if (cookie == null) login()
+        var c: HttpURLConnection? = null
+        return try {
+            val cn = URL(base() + path).openConnection() as HttpURLConnection
+            c = cn
+            cn.requestMethod = "GET"
+            cn.connectTimeout = 2500
+            cn.readTimeout = 4000
+            cn.instanceFollowRedirects = false
+            cookie?.let { cn.setRequestProperty("Cookie", it) }
+            if (cn.responseCode != 200) return null
+            val type = cn.contentType ?: ""
+            if (!type.startsWith("image/")) return null
+            cn.inputStream.use { it.readBytes() }
+        } catch (e: Exception) {
+            null
+        } finally {
+            try { c?.disconnect() } catch (e: Exception) { }
+        }
+    }
+
+    /**
+     * شعار القناة من الرسيفر. مفيش مسار موثّق للشعارات، فبنجرّب المعتاد ونرجّع أول صورة ترد.
+     * لو مفيش، بترجع null والتطبيق يعرض أول حرف.
+     */
+    fun fetchChannelLogo(id: Int): ByteArray? {
+        if (id < 0) return null
+        for (p in listOf("/logo/$id.png", "/channel_logo/$id.png", "/pic/$id.png")) {
+            rawGet(p)?.let { return it }
+        }
+        return null
+    }
+
     fun logout() {
         var r = request("GET", "/api/logout")
         if (r.code == 404 || r.code == 405) r = request("POST", "/api/logout")

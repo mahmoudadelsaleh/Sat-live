@@ -8,11 +8,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.mas.satlive"
+        applicationId = "com.mas.satlive.v2"
         minSdk = 26
         targetSdk = 34
-        versionCode = 22
-        versionName = "1.4.12"
+        versionCode = 200
+        versionName = "1.5.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 

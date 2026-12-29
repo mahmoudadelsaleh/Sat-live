@@ -140,6 +140,26 @@ class Store(ctx: Context) {
         get() = p.getBoolean("imported", false)
         set(v) { p.edit().putBoolean("imported", v).apply() }
 
+    var autoRadio: Boolean
+        get() = p.getBoolean("autoradio", true)
+        set(v) { p.edit().putBoolean("autoradio", v).apply() }
+
+    fun macroList(): MutableList<Pair<String, List<String>>> {
+        val out = mutableListOf<Pair<String, List<String>>>()
+        for (ln in s("macros", "").lines()) {
+            if (ln.isBlank()) continue
+            val a = ln.split("|", limit = 2)
+            if (a.size < 2) continue
+            val keys = a[1].split(",").map { it.trim() }.filter { it.isNotEmpty() }
+            if (keys.isNotEmpty()) out.add(Pair(a[0], keys))
+        }
+        return out
+    }
+
+    fun saveMacros(list: List<Pair<String, List<String>>>) {
+        ps("macros", list.joinToString("\n") { "${it.first.replace('|', '/').replace('\n', ' ')}|${it.second.joinToString(",")}" })
+    }
+
     /** وضع الرسيفر: -1 غير معروف، 0 تلفزيون، 1 راديو. */
     var rxMode: Int
         get() = i("rxmode", -1)
@@ -390,11 +410,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnMode: TextView
     private lateinit var header: LinearLayout
     private lateinit var hdrSub: TextView
-    private lateinit var tabs: LinearLayout
-    private lateinit var tabRemote: TextView
-    private lateinit var tabView: TextView
-    private lateinit var pager: SimplePager
+    private lateinit var tabs: android.widget.HorizontalScrollView
+    private lateinit var tabViews: List<TextView>
+    private lateinit var pager: StripPager
     private lateinit var remotePage: RemoteView
+    private lateinit var tvPage: TvPageView
+    private lateinit var gxPage: GxPageView
+    private lateinit var padPage: GamepadPageView
+    private lateinit var macroPage: MacroPageView
+    private val pollHandler = Handler(Looper.getMainLooper())
+    private var syncRunnable: Runnable? = null
+    private var startupSynced = false
+    @Volatile private var switching = false
+    @Volatile private var lastSwitchAt = 0L
     private lateinit var btnOrient: TextView
     private lateinit var btnAspect: TextView
     private lateinit var topBar: LinearLayout
@@ -776,24 +804,38 @@ class MainActivity : AppCompatActivity() {
             override fun streaming(): Boolean = viewerOpened && !stopped
         })
 
-        tabs = LinearLayout(this).apply {
+        tvPage = TvPageView(this)
+        gxPage = GxPageView(this)
+        padPage = GamepadPageView(this)
+        macroPage = MacroPageView(this)
+
+        // شريط تابات واحد قابل للسحب أفقياً، وكل التابات في مبدّل واحد متصل.
+        tabs = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val tabRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, dp(4))
+            setPadding(dp(6), 0, dp(6), dp(4))
         }
-        tabRemote = TextView(this).apply {
-            text = "الريموت"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 0 }
+        val titles = arrayOf("الريموت", "المشاهدة", "التلفزيون", "GX", "الألعاب", "المبرمج")
+        tabViews = titles.mapIndexed { i, title ->
+            TextView(this).apply {
+                text = title; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(8), dp(16), dp(8))
+                setOnClickListener { pager.currentItem = i }
+            }
         }
-        tabView = TextView(this).apply {
-            text = "المشاهدة"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 1 }
+        for (t in tabViews) {
+            tabRow.addView(t, LinearLayout.LayoutParams(WRAP, WRAP).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
-        tabs.addView(tabRemote)
-        tabs.addView(tabView)
+        tabs.addView(tabRow)
 
-        pager = SimplePager(this, listOf(remotePage, root))
+        pager = StripPager(this, listOf(remotePage, root, tvPage, gxPage, padPage, macroPage))
         pager.onPageChanged = { pos -> onPageChanged(pos) }
+        pager.swipeBlockers = listOf(chipsBar, typeBar)
 
         val all = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -831,6 +873,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (lic.kind == "trial") toast("تجربة مجانية: " + License.remaining(lic))
         started = true
+        startSyncPoll()
         player.attachViews(vlcLayout, null, false, false)
         applyScale()
         if (::radioStage.isInitialized) radioStage.setActive(true)
@@ -841,6 +884,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        stopSyncPoll()
         started = false
         stopPlayback()
         player.detachViews()
@@ -1025,7 +1069,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 return@thread
             }
-            runOnUiThread { refreshTvInfo(); remotePage.refreshNow() }
+            runOnUiThread { syncWithReceiver() }
             if (!store.imported) {
                 importFromReceiver(2, true)
             } else {
@@ -1045,7 +1089,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onPageChanged(pos: Int) {
-        pager.isUserInputEnabled = pos == 0
+        pager.isUserInputEnabled = pos != 1
         if (pos == 1 && licState?.viewing == false) {
             toast("خطتك الحالية بدون المشاهدة. للترقية راسل المطوّر عبر واتساب 💬")
             pager.currentItem = 0
@@ -1057,21 +1101,29 @@ class MainActivity : AppCompatActivity() {
         if (pos == 1) {
             viewerOpened = true
             if (stopped && started && !userPaused) current?.let { startStream(it) }
-        } else {
+        } else if (pos == 0) {
             remotePage.refreshNow()
         }
+        if (pos == 0 || pos == 1) startSyncPoll() else stopSyncPoll()
+        if (pos == 2) tvPage.onShown()
+        if (pos == 3) gxPage.onShown()
         applyOrientationForPage()
     }
 
     private fun selectTab(i: Int) {
         val on = Color.parseColor("#FF9800")
         val off = Color.parseColor("#9E9E9E")
-        tabRemote.setTextColor(if (i == 0) on else off)
-        tabView.setTextColor(if (i == 1) on else off)
-        tabRemote.paintFlags = if (i == 0) tabRemote.paintFlags or Paint.UNDERLINE_TEXT_FLAG
-        else tabRemote.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
-        tabView.paintFlags = if (i == 1) tabView.paintFlags or Paint.UNDERLINE_TEXT_FLAG
-        else tabView.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+        for ((k, t) in tabViews.withIndex()) {
+            t.setTextColor(if (k == i) on else off)
+            t.paintFlags = if (k == i) t.paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            else t.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+        }
+        val target = tabViews.getOrNull(i) ?: return
+        target.post {
+            target.requestRectangleOnScreen(
+                android.graphics.Rect(target.left - dp(36), 0, target.right + dp(36), target.height), true
+            )
+        }
     }
 
     private fun checkReceiverOnStart() {
@@ -1106,9 +1158,66 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun norm(x: String) = x.lowercase().replace(Regex("\\s+"), " ").trim()
+
+    /** يقرأ القناة الشغالة فعلاً على الرسيفر ويوافق التطبيق عليها من أول فتحة. */
+    private fun syncWithReceiver() {
+        thread {
+            val cur = try { ReceiverApi.shared(this).currentChannel() } catch (e: Exception) { null }
+            runOnUiThread { onReceiverChannel(cur) }
+        }
+    }
+
+    private fun onReceiverChannel(cur: CurChannel?) {
+        updateHeader(cur)
+        remotePage.applyCurrentExternal(cur)
+        if (cur == null) return
+        val ch = allChannels().firstOrNull {
+            (it.id >= 0 && it.id == cur.id) || norm(it.name) == norm(cur.name)
+        }
+        val settled = !switching && System.currentTimeMillis() - lastSwitchAt > 2500
+        if (settled && ch != null && ch.idx != current?.idx) {
+            current = ch
+            store.lastIdx = ch.idx
+            refreshList()
+            if (store.syncReceiver && viewerOpened && started && !userPaused && !stopped) startStream(ch)
+        }
+        if (!startupSynced) {
+            startupSynced = true
+            // لو الرسيفر على راديو، التطبيق يفتح على المحطة المباشرة ويشغّلها.
+            if (cur.service == 2 && store.autoRadio && started && licState?.viewing != false) {
+                pager.currentItem = 1
+                if (!userPaused) playPinned()
+            }
+        }
+    }
+
+    /** متابعة القناة الحالية كل ٦ ثوانٍ وانت على تاب الريموت أو المشاهدة. */
+    private fun startSyncPoll() {
+        stopSyncPoll()
+        val r = object : Runnable {
+            override fun run() {
+                if (started && !scanning) {
+                    thread {
+                        val cur = try { ReceiverApi.shared(this@MainActivity).currentChannel() } catch (e: Exception) { null }
+                        if (cur != null) runOnUiThread { onReceiverChannel(cur) }
+                    }
+                }
+                pollHandler.postDelayed(this, 6000)
+            }
+        }
+        syncRunnable = r
+        pollHandler.postDelayed(r, 6000)
+    }
+
+    private fun stopSyncPoll() {
+        syncRunnable?.let { pollHandler.removeCallbacks(it) }
+        syncRunnable = null
+    }
+
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات",
+            "الريموت", "المشاهدة", "الإعدادات", "ريموت التلفزيون", "ريموت GX", "ذراع الألعاب", "الريموت المبرمج",
             "جلب القنوات من الرسيفر", "حذف كل قنوات التلفزيون", "حذف كل محطات الراديو",
             "تسجيل الشاشة أو لقطة", "صورة داخل صورة",
             "ريموت Qmax GX6605", "ريموت Google TV", "ذراع الألعاب",
@@ -1123,24 +1232,28 @@ class MainActivity : AppCompatActivity() {
                     0 -> pager.currentItem = 0
                     1 -> pager.currentItem = 1
                     2 -> showSettings()
-                    3 -> chooseFetch()
-                    4 -> confirmDelete(false)
-                    5 -> confirmDelete(true)
-                    6 -> chooseCapture()
-                    7 -> enterPip()
-                    8 -> startActivity(Intent(this, GmRemoteActivity::class.java))
-                    9 -> startActivity(Intent(this, TvRemoteActivity::class.java))
-                    10 -> startActivity(Intent(this, GamepadActivity::class.java))
-                    11 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
-                    12 -> startActivity(Intent(this, MediaShareActivity::class.java))
-                    13 -> startActivity(Intent(this, DiagActivity::class.java))
-                    14 -> startActivity(Intent(this, ActivationActivity::class.java))
-                    15 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
-                    16 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    17 -> startActivity(Intent(this, ProfileActivity::class.java))
-                    18 -> startActivity(Intent(this, RemoteMapActivity::class.java))
-                    19 -> startActivity(Intent(this, ScanActivity::class.java))
-                    20 -> confirmExit()
+                    3 -> pager.currentItem = 2
+                    4 -> pager.currentItem = 3
+                    5 -> pager.currentItem = 4
+                    6 -> pager.currentItem = 5
+                    7 -> chooseFetch()
+                    8 -> confirmDelete(false)
+                    9 -> confirmDelete(true)
+                    10 -> chooseCapture()
+                    11 -> enterPip()
+                    12 -> startActivity(Intent(this, GmRemoteActivity::class.java))
+                    13 -> startActivity(Intent(this, TvRemoteActivity::class.java))
+                    14 -> startActivity(Intent(this, GamepadActivity::class.java))
+                    15 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
+                    16 -> startActivity(Intent(this, MediaShareActivity::class.java))
+                    17 -> startActivity(Intent(this, DiagActivity::class.java))
+                    18 -> startActivity(Intent(this, ActivationActivity::class.java))
+                    19 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
+                    20 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    21 -> startActivity(Intent(this, ProfileActivity::class.java))
+                    22 -> startActivity(Intent(this, RemoteMapActivity::class.java))
+                    23 -> startActivity(Intent(this, ScanActivity::class.java))
+                    24 -> confirmExit()
                 }
             }
             .show()
@@ -1189,8 +1302,10 @@ class MainActivity : AppCompatActivity() {
         if (userPick && ch.idx != 0) {
             if (store.syncReceiver) {
                 val token = ++switchToken
+                switching = true
                 rxExec.execute {
                     val api = ReceiverApi.shared(this)
+                    try {
                     // ٣) نضبط الرسيفر على راديو أو تلفزيون أولاً، ثم نرسل رقم القناة
                     ensureReceiverMode(api, ch.isRadio)
                     val sameTp = !ch.isRadio && ch.tp >= 0 && ch.tp == tvTp
@@ -1200,6 +1315,10 @@ class MainActivity : AppCompatActivity() {
                     if (!ok) ok = api.sendChannelNumber(num, store.okAfterDigits) { token != switchToken }
                     if (ok && ch.tp >= 0) runOnUiThread { tvTp = ch.tp; refreshList() }
                     if (ok && token == switchToken) runOnUiThread { remotePage.refreshNow() }
+                    } finally {
+                        lastSwitchAt = System.currentTimeMillis()
+                        switching = false
+                    }
                 }
             } else if (ch.tp >= 0 && tvTp >= 0 && ch.tp != tvTp) {
                 toast("هذه القناة على تردد مختلف عن قناة التلفاز، قد تتأثر أو لا تعمل")
@@ -1547,7 +1666,7 @@ class MainActivity : AppCompatActivity() {
         (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = dp(230); videoBox.layoutParams = it }
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
-        pager.isUserInputEnabled = currentPage == 0
+        pager.isUserInputEnabled = currentPage != 1
         remotePage.visibility = View.VISIBLE
         setBars(true)
         hideChannelOverlay()
@@ -1625,7 +1744,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun applyOrientationForPage() {
         if (fullscreen) return
-        if (currentPage == 0) {
+        if (currentPage != 1) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             return
         }
@@ -1857,6 +1976,18 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 val before = store.channels
+                // المسح الأول: القنوات الجديدة مش بتتحط فوق القديمة. لو الجلب رجع فاضي بترجع القائمة زي ما كانت.
+                runOnUiThread {
+                    val keep = when {
+                        wantTv && wantRadio -> emptyList()
+                        wantTv -> before.filter { it.isRadio }
+                        else -> before.filter { !it.isRadio }
+                    }
+                    store.channels = keep
+                    refreshList()
+                    refreshOverlay()
+                    dlg?.setMessage("تم مسح القائمة القديمة، جارٍ تنزيل القنوات…")
+                }
                 val newTv = tv.map {
                     Channel(
                         if (store.useIds && it.id >= 0) it.id else it.pos,
