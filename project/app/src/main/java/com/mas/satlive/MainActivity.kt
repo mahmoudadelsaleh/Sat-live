@@ -388,7 +388,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var libVLC: LibVLC
     private lateinit var player: MediaPlayer
     private lateinit var vlcLayout: VLCVideoLayout
-    private lateinit var videoBox: FrameLayout
+    private lateinit var videoBox: VideoWindow
     private lateinit var panel: LinearLayout
     private lateinit var list: RecyclerView
     private lateinit var spinner: ProgressBar
@@ -558,7 +558,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         // الفيديو
-        videoBox = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // نافذة الفيديو مكوّن مستقل: ليها حالتها وأبعادها، والتاب مجرد حاوية
+        videoBox = VideoWindow(this).apply { setBackgroundColor(Color.BLACK) }
         vlcLayout = VLCVideoLayout(this)
         videoBox.addView(vlcLayout, FrameLayout.LayoutParams(MATCH, MATCH))
         spinner = ProgressBar(this).apply { visibility = View.GONE }
@@ -608,7 +609,14 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnRec, topLp())
         topBar.addView(btnShot, topLp())
         topBar.addView(btnPip, topLp())
-        topBar.addView(topBtn("⛶", 17f) { toggleFullscreen() }, topLp())
+        val btnBig = topBtn("⛶", 17f) { toggleFullscreen() }
+        btnBig.setOnLongClickListener {
+            Clicks.tick(this@MainActivity)
+            videoBox.toggleRotate()
+            fullscreen = videoBox.state != VideoWindow.State.NORMAL
+            true
+        }
+        topBar.addView(btnBig, topLp())
         topBar.addView(btnFloat, topLp())
         videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.RIGHT).apply {
             topMargin = dp(2); rightMargin = dp(4)
@@ -665,7 +673,8 @@ class MainActivity : AppCompatActivity() {
         header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
         header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
-        root.addView(videoBox, LinearLayout.LayoutParams(MATCH, dp(230)))
+        // مساحة محجوزة في العمود بنفس ارتفاع النافذة في وضعها العادي
+        root.addView(View(this), LinearLayout.LayoutParams(MATCH, dp(230)))
 
         // لوحة التحكم
         panel = LinearLayout(this).apply {
@@ -819,7 +828,12 @@ class MainActivity : AppCompatActivity() {
 
         // الصفحات الأصلية دايماً موجودة. أي صفحة جديدة تفشل في البناء ما تمنعش التطبيق من الفتح.
         // الترتيب: الريموت، المشاهدة، ريموت جوجل تي في، الضبط، طريقة التشغيل، التفعيل، عن البرنامج.
-        val pages = mutableListOf<View>(remotePage, root)
+        val watchPage = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0F0E2A")) }
+        watchPage.addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+        watchPage.addView(videoBox, FrameLayout.LayoutParams(MATCH, dp(230), Gravity.TOP))
+        videoBox.setNormalHeight(dp(230))
+        videoBox.videoLayer = vlcLayout
+        val pages = mutableListOf<View>(remotePage, watchPage)
         val titles = mutableListOf("الريموت", "المشاهدة")
         try {
             tvPage = TvPageView(this); pages.add(tvPage); titles.add("ريموت جوجل تي في")
@@ -839,7 +853,7 @@ class MainActivity : AppCompatActivity() {
             }); titles.add("عن البرنامج")
         } catch (t: Throwable) {
             Log.e("SatLive", "تعذّر بناء صفحات التابات", t)
-            pages.clear(); pages.add(remotePage); pages.add(root)
+            pages.clear(); pages.add(remotePage); pages.add(watchPage)
             titles.clear(); titles.add("الريموت"); titles.add("المشاهدة")
         }
 
@@ -1703,43 +1717,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** ملء الشاشة لعرض القناة: نخفي كل ما حول الفيديو ونكبّره دون نقل نافذته (نقلها كان يسبب شاشة سوداء). */
+    /**
+     * التكبير بقى خاص بنافذة الفيديو لوحدها: بتغيّر أبعادها هي بس.
+     * مفيش أي لمس للتاب ولا للصفحة ولا لشريط التابات ولا لاتجاه التطبيق.
+     */
     private fun enterVideoFullscreen(forceLandscape: Boolean) {
-        if (fullscreen || pipMode) return
+        if (pipMode) return
         fullscreen = true
-        header.visibility = View.GONE
-        tabs.visibility = View.GONE
-        panel.visibility = View.GONE
-        chipsBar.visibility = View.GONE
-        typeBar.visibility = View.GONE
-        list.visibility = View.GONE
-        (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = MATCH; videoBox.layoutParams = it }
+        videoBox.setState(VideoWindow.State.ENLARGED)
         btnPrevOv.visibility = View.VISIBLE
         btnNextOv.visibility = View.VISIBLE
-        pager.isUserInputEnabled = false
-        // ملاحظة: الأصل كان بيخفّي تاب الريموت (GONE). مع سبع تابات ده بيزحزح الشريط،
-        // فسايبين باقي التابات في حالها — ده التغيير الوحيد في شاشة المشاهدة الأصلية.
-        setBars(false)
-        if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         btnPlay.alpha = playBaseAlpha()
-        // ٧) في العرض الأفقي الكامل تظهر قائمة القنوات الشفافة، وتُغلق بعد الاختيار
-        window.decorView.post { showChannelOverlay() }
+        if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     }
 
     private fun exitVideoFullscreen() {
         if (!fullscreen) return
         fullscreen = false
-        header.visibility = View.VISIBLE
-        tabs.visibility = View.VISIBLE
-        panel.visibility = View.VISIBLE
-        chipsBar.visibility = View.VISIBLE
-        typeBar.visibility = View.VISIBLE
-        list.visibility = View.VISIBLE
-        (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = dp(230); videoBox.layoutParams = it }
+        videoBox.setState(VideoWindow.State.NORMAL)
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
-        pager.isUserInputEnabled = currentPage != 1
-        setBars(true)
         hideChannelOverlay()
         btnPlay.alpha = playBaseAlpha()
     }
@@ -1762,16 +1759,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleFullscreen() {
-        if (!fullscreen && currentPage != 1) return
-        if (fullscreen) {
-            exitVideoFullscreen()
-            if (store.orientMode == 1) store.orientMode = 0
-            requestedOrientation = if (store.orientMode == 2) ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-            window.decorView.postDelayed({ applyOrientationForPage() }, 1500)
-        } else {
-            enterVideoFullscreen(true)
-        }
+        if (currentPage != 1) return
+        if (videoBox.state == VideoWindow.State.NORMAL) enterVideoFullscreen(false) else exitVideoFullscreen()
         updateToggleLabels()
     }
 
@@ -2640,7 +2629,7 @@ class MainActivity : AppCompatActivity() {
             lockOverlay?.visibility = View.GONE
             hideChannelOverlay()
             overlayList?.visibility = View.GONE
-            (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let { it.height = MATCH; videoBox.layoutParams = it }
+            videoBox.setState(VideoWindow.State.ENLARGED)
             // في وضع الراديو بيظهر كارت المحطة بدل آخر صورة تلفزيون
             updateRadioStage()
         } else {
@@ -2664,9 +2653,7 @@ class MainActivity : AppCompatActivity() {
                 chipsBar.visibility = View.VISIBLE
                 typeBar.visibility = View.VISIBLE
                 list.visibility = View.VISIBLE
-                (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let {
-                    it.height = dp(230); videoBox.layoutParams = it
-                }
+                videoBox.setState(VideoWindow.State.NORMAL)
             }
         }
     }
