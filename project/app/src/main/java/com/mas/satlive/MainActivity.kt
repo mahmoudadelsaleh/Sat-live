@@ -349,6 +349,14 @@ class MainActivity : AppCompatActivity() {
     private var locked = false
     private var tapCount = 0
     private var tapStart = 0L
+    private var tapInMiddle = false
+    private var gDownX = 0f
+    private var gDownY = 0f
+    private var gMoved = false
+    private var gSwipe = 0          // 0 مفيش، 1 صوت، 2 سطوع
+    private var gStartVol = 0
+    private var gStartBright = -1f
+    private lateinit var indicator: TextView
     private var topRightView: LinearLayout? = null
 
     private val pickLogo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -575,11 +583,53 @@ class MainActivity : AppCompatActivity() {
         }
         videoBox.addView(lockChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(10), dp(10)) })
 
-        // ضغطة = ولا حاجة، ضغطتين = ملء الشاشة، ثلاث ضغطات = قفل/فتح.
-        // الضغطة التانية بتستنى ٣٢٠ مللي ثانية قبل ما تنفّذ، فلو جهزت التالتة بتلغيها.
-        videoBox.setOnTouchListener { _, e ->
+        // مؤشر صغير للصوت والسطوع، بيختفي لوحده
+        indicator = TextView(this).apply {
+            textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#CC000000"), Color.parseColor("#99000000"), Color.parseColor("#66FFFFFF"), false, 26)
+            visibility = View.GONE
+            isClickable = false; isFocusable = false
+        }
+        videoBox.addView(indicator, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.CENTER))
+
+        // لمس الفيديو: سحب رأسي يمين = صوت، شمال = سطوع، ضغطة في النص = إيقاف/تشغيل،
+        // ضغطتين = ملء الشاشة، ثلاث = قفل. السحب ما بيتحسبش ضغطة، والضغطة بتستنى
+        // ٣٥٠ مللي ثانية قبل ما تنفّذ عشان الضغطتين والتلاتة ياخدوا حقهم.
+        videoBox.setOnTouchListener { v, e ->
             when (e.actionMasked) {
-                MotionEvent.ACTION_UP -> onVideoTap()
+                MotionEvent.ACTION_DOWN -> {
+                    gDownX = e.x; gDownY = e.y; gMoved = false; gSwipe = 0
+                    gStartVol = (getSystemService(Context.AUDIO_SERVICE) as AudioManager)
+                        .getStreamVolume(AudioManager.STREAM_MUSIC)
+                    val a = window.attributes
+                    gStartBright = if (a.screenBrightness < 0f) -1f else a.screenBrightness
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = e.x - gDownX
+                    val dy = e.y - gDownY
+                    if (gSwipe == 0) {
+                        if (kotlin.math.abs(dy) > dp(18) && kotlin.math.abs(dy) > kotlin.math.abs(dx)) {
+                            if (!locked) gSwipe = if (gDownX > v.width / 2f) 1 else 2
+                            gMoved = true
+                        } else if (kotlin.math.abs(dx) > dp(18)) {
+                            gMoved = true
+                        }
+                    }
+                    if (gSwipe != 0) {
+                        val frac = (gDownY - e.y) / (v.height * 0.6f)
+                        if (gSwipe == 1) applyVolume(frac) else applyBright(frac)
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (gSwipe != 0) hideIndSoon()
+                    else if (!gMoved) onVideoTap(e.x, v.width)
+                    gSwipe = 0
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (gSwipe != 0) hideIndSoon()
+                    gSwipe = 0
+                }
             }
             true
         }
@@ -1603,21 +1653,75 @@ class MainActivity : AppCompatActivity() {
     private fun dismissControls() { controlsDlg?.dismiss() }
 
     private val tapResetR = Runnable { tapCount = 0 }
+    private val singleTapR = Runnable {
+        if (tapCount == 1) {
+            tapCount = 0
+            if (tapInMiddle) togglePlayPause()
+        }
+    }
     private val dblTapR = Runnable {
         if (tapCount == 2) { tapCount = 0; toggleFullscreen() }
     }
+    private val hideIndR = Runnable {
+        indicator.animate().alpha(0f).setDuration(500)
+            .withEndAction { indicator.visibility = View.GONE }.start()
+    }
 
-    private fun onVideoTap() {
+    private fun onVideoTap(x: Float, w: Int) {
         val now = android.os.SystemClock.uptimeMillis()
-        if (tapCount == 0 || now - tapStart > 700) { tapCount = 1; tapStart = now } else tapCount++
+        if (tapCount == 0 || now - tapStart > 700) {
+            tapCount = 1
+            tapStart = now
+            tapInMiddle = x > w * 0.32f && x < w * 0.68f
+        } else tapCount++
         handler.removeCallbacks(tapResetR)
+        handler.removeCallbacks(singleTapR)
         handler.removeCallbacks(dblTapR)
         when {
             tapCount >= 3 -> { tapCount = 0; setLocked(!locked) }
             locked -> handler.postDelayed(tapResetR, 700)
-            tapCount == 1 -> handler.postDelayed(tapResetR, 700)
+            tapCount == 1 -> handler.postDelayed(singleTapR, 350)
             else -> handler.postDelayed(dblTapR, 320)
         }
+    }
+
+    private fun togglePlayPause() {
+        try {
+            if (player.isPlaying) { player.pause(); showInd("⏸ إيقاف مؤقت") }
+            else { player.play(); showInd("▶ تشغيل") }
+            hideIndSoon()
+        } catch (e: Exception) { }
+    }
+
+    private fun applyVolume(frac: Float) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val max = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+        val target = (gStartVol + (frac * max).toInt()).coerceIn(0, max)
+        try { am.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0) } catch (e: Exception) { }
+        showInd("🔊 ${target * 100 / max}%")
+    }
+
+    private fun applyBright(frac: Float) {
+        val base = if (gStartBright >= 0f) gStartBright else 0.5f
+        val target = (base + frac).coerceIn(0.05f, 1f)
+        try {
+            val lp = window.attributes
+            lp.screenBrightness = target
+            window.attributes = lp
+        } catch (e: Exception) { }
+        showInd("☀ ${(target * 100).toInt()}%")
+    }
+
+    private fun showInd(t: String) {
+        indicator.animate().cancel()
+        indicator.alpha = 1f
+        indicator.text = t
+        indicator.visibility = View.VISIBLE
+    }
+
+    private fun hideIndSoon() {
+        handler.removeCallbacks(hideIndR)
+        handler.postDelayed(hideIndR, 700)
     }
 
     /** قفل الفيديو: الأزرار اللي على الصورة تختفي، واللمس ما بيعملش حاجة غير ثلاث ضغطات. */
@@ -1629,6 +1733,7 @@ class MainActivity : AppCompatActivity() {
         topRightView?.visibility = if (chrome) View.VISIBLE else View.GONE
         if (::nowPlaying.isInitialized) nowPlaying.visibility = if (chrome) View.VISIBLE else View.GONE
         if (v && ::listOverlay.isInitialized) listOverlay.visibility = View.GONE
+        if (v && ::indicator.isInitialized) indicator.visibility = View.GONE
     }
 
     private fun searchDialog() {
