@@ -345,6 +345,10 @@ class MainActivity : AppCompatActivity() {
     private var settingsDialog: AlertDialog? = null
     private var controlsDlg: AlertDialog? = null
     private var quickBarView: LinearLayout? = null
+    private lateinit var lockChip: TextView
+    private var locked = false
+    private var tapCount = 0
+    private var tapStart = 0L
     private var topRightView: LinearLayout? = null
 
     private val pickLogo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -559,6 +563,26 @@ class MainActivity : AppCompatActivity() {
         quickBar.addView(qbtn("⧉") { enterPip() })
         quickBarView = quickBar
         videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+
+        // شريحة القفل: بتظهر بس لما الفيديو يكون مقفول
+        lockChip = TextView(this).apply {
+            text = "🔒 مقفول"; textSize = 12f; setTextColor(Color.WHITE)
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#CC000000"), Color.parseColor("#99000000"), Color.parseColor("#66FFFFFF"), false, 20)
+            visibility = View.GONE
+            isClickable = false
+            isFocusable = false
+        }
+        videoBox.addView(lockChip, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.END).apply { setMargins(0, 0, dp(10), dp(10)) })
+
+        // ضغطة = ولا حاجة، ضغطتين = ملء الشاشة، ثلاث ضغطات = قفل/فتح.
+        // الضغطة التانية بتستنى ٣٢٠ مللي ثانية قبل ما تنفّذ، فلو جهزت التالتة بتلغيها.
+        videoBox.setOnTouchListener { _, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_UP -> onVideoTap()
+            }
+            true
+        }
         remotePage = RemoteView(this, object : RemoteView.Host {
             override fun requestLogo(name: String) { logoTarget = name; pickLogo.launch(arrayOf("image/*")) }
             override fun remoteVisible(): Boolean = started
@@ -1482,15 +1506,14 @@ class MainActivity : AppCompatActivity() {
             quickBarView?.visibility = View.GONE
             topRightView?.visibility = View.GONE
             nowPlaying.visibility = View.GONE
+            if (::lockChip.isInitialized) lockChip.visibility = View.GONE
             spinner.visibility = View.GONE
             header.visibility = View.GONE
             tabs.visibility = View.GONE
         } else {
-            quickBarView?.visibility = View.VISIBLE
-            topRightView?.visibility = View.VISIBLE
-            nowPlaying.visibility = View.VISIBLE
             header.visibility = View.VISIBLE
             tabs.visibility = View.VISIBLE
+            setLocked(locked)
         }
     }
 
@@ -1578,6 +1601,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dismissControls() { controlsDlg?.dismiss() }
+
+    private val tapResetR = Runnable { tapCount = 0 }
+    private val dblTapR = Runnable {
+        if (tapCount == 2) { tapCount = 0; toggleFullscreen() }
+    }
+
+    private fun onVideoTap() {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (tapCount == 0 || now - tapStart > 700) { tapCount = 1; tapStart = now } else tapCount++
+        handler.removeCallbacks(tapResetR)
+        handler.removeCallbacks(dblTapR)
+        when {
+            tapCount >= 3 -> { tapCount = 0; setLocked(!locked) }
+            locked -> handler.postDelayed(tapResetR, 700)
+            tapCount == 1 -> handler.postDelayed(tapResetR, 700)
+            else -> handler.postDelayed(dblTapR, 320)
+        }
+    }
+
+    /** قفل الفيديو: الأزرار اللي على الصورة تختفي، واللمس ما بيعملش حاجة غير ثلاث ضغطات. */
+    private fun setLocked(v: Boolean) {
+        locked = v
+        if (::lockChip.isInitialized) lockChip.visibility = if (v) View.VISIBLE else View.GONE
+        val chrome = !v && !isInPictureInPictureMode
+        quickBarView?.visibility = if (chrome) View.VISIBLE else View.GONE
+        topRightView?.visibility = if (chrome) View.VISIBLE else View.GONE
+        if (::nowPlaying.isInitialized) nowPlaying.visibility = if (chrome) View.VISIBLE else View.GONE
+        if (v && ::listOverlay.isInitialized) listOverlay.visibility = View.GONE
+    }
 
     private fun searchDialog() {
         val e = EditText(this).apply {
