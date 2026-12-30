@@ -69,6 +69,10 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun onListKind(kind: Int)
         /** اتغيّرت القناة من الريموت: نافذة البث المصغّرة تعيد التشغيل. */
         fun onChannelKey()
+        /** الريموت مقفول لحد ما يبقى فيه ترخيص ساري. */
+        fun licenceBlocked(): Boolean
+        /** إشعار هادي باللي ناقص. */
+        fun licenceNotice()
     }
 
     private val store = Store(act.applicationContext)
@@ -456,6 +460,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     }
 
     private fun send(name: String) {
+        if (host.licenceBlocked()) { host.licenceNotice(); return }
         if (name == "tv_radio") { host.onRadioKey(); return }
         status("● $name", ORANGE)
         setLamp(GREEN)

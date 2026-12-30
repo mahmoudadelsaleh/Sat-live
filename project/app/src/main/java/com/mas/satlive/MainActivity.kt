@@ -345,6 +345,7 @@ class MainActivity : AppCompatActivity() {
     private var settingsDialog: AlertDialog? = null
     private var controlsDlg: AlertDialog? = null
     private var licGate: License.Gate? = null
+    private lateinit var gateNotice: TextView
     private var quickBarView: LinearLayout? = null
     private lateinit var lockChip: TextView
     private var locked = false
@@ -462,6 +463,14 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(12), dp(4), dp(12), dp(4))
             setOnClickListener { a() }
         }
+        gateNotice = TextView(this).apply {
+            text = "انتهى الاشتراك • فعّل"; textSize = 11f
+            setTextColor(Color.parseColor("#FFB74D"))
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            visibility = View.GONE
+            setOnClickListener { Clicks.tick(this@MainActivity); pager.currentItem = 2 }
+        }
+        header.addView(gateNotice)
         header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
         header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
@@ -641,7 +650,10 @@ class MainActivity : AppCompatActivity() {
             override fun onRadioKey() { askRadio() }
             override fun streaming(): Boolean = started && !stopped
             override fun onChannelKey() { if (currentPage == 0) startLivePreview() }
+            override fun licenceBlocked(): Boolean = licGate?.remoteBlocked == true
+            override fun licenceNotice() { showGateNotice() }
             override fun onListKind(kind: Int) {
+                if (licGate?.watchBlocked == true) { showGateNotice(); return }
                 if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
                 listKind = kind
                 refreshList()
@@ -814,7 +826,6 @@ class MainActivity : AppCompatActivity() {
         currentPage = pos
         selectTab(pos)
         refreshHeader()
-        if (licGate?.blocked == true && pos != 2) { pager.currentItem = 2; return }
         if (pos == 1) viewerOpened = true
         applyPageVideo()
         if (pos != 0 && pos != 1) remotePage.refreshNow()
@@ -860,8 +871,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("SatLiveMas")
             .setItems(labels) { _, which ->
                 when (which) {
-                    0 -> if (licGate?.blocked == true) toast("فعّل التطبيق الأول") else pager.currentItem = 0
-                    1 -> if (licGate?.blocked == true) toast("فعّل التطبيق الأول") else pager.currentItem = 1
+                    0 -> pager.currentItem = 0
+                    1 -> pager.currentItem = 1
                     2 -> showSettings()
                     3 -> pickFloatPhoto.launch(arrayOf("image/*"))
                     4 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
@@ -904,6 +915,7 @@ class MainActivity : AppCompatActivity() {
 
     /** userPick=true: المستخدم اختار قناة؛ نضغط رقمها على ريموت الرسيفر (لو الوضع "مع التلفاز") ونشغّل البث فوراً. */
     private fun play(ch: Channel, userPick: Boolean = false) {
+        if (userPick && licGate?.watchBlocked == true) { showGateNotice(); return }
         if (userPick && ch.idx != 0) {
             if (store.syncReceiver) {
                 val token = ++switchToken
@@ -945,7 +957,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startStream(ch: Channel) {
-        if (licGate?.watchingBlocked == true) { showWatchGate(); return }
+        if (licGate?.let { it.watchBlocked && !it.blocked } == true) { showGateNotice(); return }
         if (!viewerOpened) return
         handler.removeCallbacksAndMessages(null)
         current = ch
@@ -1318,6 +1330,7 @@ class MainActivity : AppCompatActivity() {
 
     /** زر 📻 (TV/RADIO): تبديل وضع واحد، جلب، رجوع — بس عند الضغط، مش عند كل تشغيل. */
     private fun askRadio() {
+        if (licGate?.remoteBlocked == true) { showGateNotice(); return }
         AlertDialog.Builder(this)
             .setTitle("قنوات الراديو")
             .setMessage(
@@ -1473,6 +1486,7 @@ class MainActivity : AppCompatActivity() {
 
     /** يفتح قائمة القنوات أو المحطات فوق الفيديو، وضغطة تانية تقفلها. */
     private fun toggleList(kind: Int) {
+        if (licGate?.watchBlocked == true) { showGateNotice(); return }
         if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
         if (listOverlay.visibility == View.VISIBLE && listKind == kind) {
             listOverlay.visibility = View.GONE
@@ -1604,31 +1618,29 @@ class MainActivity : AppCompatActivity() {
     private fun applyLicenseGate() {
         val g = License.gate(this)
         licGate = g
-        val blocked = g.blocked
-        for ((i, t) in tabViews.withIndex()) {
-            val on = !blocked || i == 2
-            t.isEnabled = on
-            t.alpha = if (on) 1f else 0.35f
-        }
-        pager.isUserInputEnabled = !blocked
-        if (blocked) {
-            stopped = true
-            try { player.stop() } catch (e: Exception) { }
-            if (currentPage != 2) pager.currentItem = 2
-            activationPanel?.refresh()
-        }
+        // التابات كلها مفتوحة دايماً، والبث اللي شغال ما بيتقطعش:
+        // اللي بيتقفل هو التبديل والريموت والقوائم، وبإشعار هادي في الهيدر
+        for (t in tabViews) { t.isEnabled = true; t.alpha = 1f }
+        pager.isUserInputEnabled = true
+        val show = g.blocked || g.watchBlocked
+        gateNotice.visibility = if (show) View.VISIBLE else View.GONE
+        gateNotice.text = if (g.blocked) "انتهى الاشتراك • فعّل" else "من غير مشاهدة • فعّل"
+        if (show) activationPanel?.refresh()
     }
 
-    /** المشاهدة بس مقفولة: الريموت شغال، والقناة بتقول له إيه اللي ناقص. */
-    private fun showWatchGate() {
+    /** إشعار هادي، مش شاشة مسدودة: بيقول إيه اللي ناقص وفيه طريق للتفعيل. */
+    private fun showGateNotice() {
         if (isFinishing) return
+        val g = licGate ?: return
+        val msg = if (g.blocked)
+            "القناة الشغالة شغالة زي ما هي، ومفيش قطع للصورة.\n\n" +
+                "اللي وقف هو التبديل بين القنوات، والريموت، والقوائم — لحد ما تدخل كود ساري.\n" +
+                "فيه تجربة أسبوع من أول تشغيل، وبعدها خطة."
+        else
+            "الخطة اللي عندك تحكم فقط من غير مشاهدة.\n\nالريموت شغال عادي، والمشاهدة محتاجة خطة مع المشاهدة."
         AlertDialog.Builder(this)
-            .setTitle("المشاهدة محتاجة تفعيل")
-            .setMessage(
-                "الريموت شغال عادي.\n\n" +
-                    "عشان تشوف القنوات على الموبايل، فعّل الاشتراك من صفحة التفعيل — " +
-                    "فيه تجربة أسبوع، وبعدها خطة بالمشاهدة."
-            )
+            .setTitle(if (g.blocked) "الاشتراك انتهى" else "المشاهدة مش في خطتك")
+            .setMessage(msg)
             .setPositiveButton("صفحة التفعيل") { _, _ -> pager.currentItem = 2 }
             .setNegativeButton("لاحقاً", null)
             .show()
@@ -1812,7 +1824,7 @@ class MainActivity : AppCompatActivity() {
     /** القناة الشغالة على الرسيفر من الرابط الثابت /live/ — بتعيد التشغيل لما القناة تتغير. */
     private fun startLivePreview() {
         if (!started) return
-        if (licGate?.watchingBlocked == true) return
+        if (licGate?.let { it.watchBlocked && !it.blocked } == true) return
         handler.removeCallbacksAndMessages(null)
         stopped = false
         previewActive = true

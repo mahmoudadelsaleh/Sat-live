@@ -69,8 +69,19 @@ object License {
     /** خطة كود التمديد: بيضيف أيام على المتبقي (تجربة أو اشتراك) من غير ما يلغيه. */
     private const val PLAN_EXTEND = 9
 
-    /** قرار البوابة: هل التطبيق كله مقفول، وهل المشاهدة بس مقفولة. */
-    class Gate(val blocked: Boolean, val watchingBlocked: Boolean, val state: State)
+    /**
+     * قرار البوابة:
+     *  blocked       = مفيش ترخيص ساري (التجربة خلصت أو مفيش كود)
+     *  watchBlocked  = ممنوع يفتح قناة أو يغيّرها (والمشاهدة نفسها لو الخطة من غير مشاهدة)
+     *  remoteBlocked = الريموت مقفول (بيحصل لما blocked ومفتاح GATE_WHOLE_APP شغال)
+     * القناة اللي شغالة بالفعل ما بتتقفلش أبداً — اللي بيتقفل التبديل والريموت والقوائم.
+     */
+    class Gate(
+        val blocked: Boolean,
+        val watchBlocked: Boolean,
+        val remoteBlocked: Boolean,
+        val state: State
+    )
 
     class State(
         val active: Boolean,
@@ -192,9 +203,11 @@ object License {
     fun gate(ctx: Context): Gate {
         val st = check(ctx)
         if (!st.active) {
-            return if (GATE_WHOLE_APP) Gate(true, true, st) else Gate(false, true, st)
+            // القناة الشغالة تفضل شغالة؛ اللي بيتقفل التبديل، والريموت لو المفتاح شغال
+            return Gate(true, true, GATE_WHOLE_APP, st)
         }
-        return Gate(false, !st.viewing, st)
+        // خطة سارية من غير مشاهدة: المشاهدة بس هي المقفولة، والريموت شغال
+        return Gate(false, !st.viewing, false, st)
     }
 
     /** يحفظ الكود إن كان صالحاً. يرجع null عند النجاح أو رسالة الخطأ. */
