@@ -751,7 +751,27 @@ class MainActivity : AppCompatActivity() {
                     val api = ReceiverApi.shared(this)
                     // وضع الرسيفر لازم يطابق نوع القناة، وإلا الأرقام تروح لقائمة تانية
                     val want = if (ch.radio) 1 else 0
-                    if (store.rxMode != want && api.switchMode(if (ch.radio) 2 else 1)) store.rxMode = want
+                    var modeOk = true
+                    if (store.rxMode != want) {
+                        modeOk = api.switchMode(if (ch.radio) 2 else 1)
+                        if (modeOk) store.rxMode = want
+                    }
+                    if (!modeOk) {
+                        // ما بنبعتش رقم القناة: كان هيروح لقائمة الوضع التاني
+                        val modeName = if (ch.radio) "الراديو" else "التلفزيون"
+                        runOnUiThread {
+                            AlertDialog.Builder(this)
+                                .setTitle("الرسيفر ما أكّدش تحويل الوضع")
+                                .setMessage(
+                                    "ما اتأكدتش إن الرسيفر اتحوّل لوضع $modeName، فما بعتّش رقم المحطة — " +
+                                        "عشان ما تشتغلش قناة تانية بالغلط.\n\n" +
+                                        "بص على شاشة الرسيفر، ولو لزم اضغط TV/RADIO من الريموت."
+                                )
+                                .setPositiveButton("حسناً", null)
+                                .show()
+                        }
+                        return@execute
+                    }
                     val ok = api.sendChannelNumber(ch.idx, store.okAfterDigits) { token != switchToken }
                     if (ok && ch.tp >= 0) runOnUiThread { tvTp = ch.tp; refreshList() }
                     if (ok) { try { Thread.sleep(2500) } catch (e: Exception) { }; runOnUiThread { remotePage.refreshNow() } }
@@ -1157,19 +1177,24 @@ class MainActivity : AppCompatActivity() {
             val dbg = StringBuilder()
             var list: List<ApiChannel> = emptyList()
             var back = false
+            // الوضع اللي الرسيفر كان عليه قبل أي حاجة — هو اللي بنرجّع له في الآخر
+            val before = try { api.currentChannel()?.service ?: -1 } catch (e: Exception) { -1 }
+            val target = if (before == 2) 2 else 1
             try {
                 api.switchMode(2, dbg)
                 list = api.fetchChannels({ n ->
                     if (dlg.isShowing) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة راديو…") }
                 }, dbg)
-                back = api.switchMode(1, dbg)
+                back = api.switchMode(target, dbg)
             } catch (e: Exception) {
                 dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
             }
             runOnUiThread {
                 if (dlg.isShowing) dlg.dismiss()
-                if (back) store.rxMode = 0
-                val backNote = if (back) "الرسيفر رجع لوضع التلفزيون." else "ما اتأكدتش إن الرسيفر رجع للتلفزيون — بص على شاشته واضغط TV/RADIO لو لزم."
+                if (back) store.rxMode = if (target == 2) 1 else 0
+                val backName = if (target == 2) "الراديو" else "التلفزيون"
+                val backNote = if (back) "الرسيفر رجع لوضع $backName."
+                    else "ما اتأكدتش إن الرسيفر رجع لوضع $backName — بص على شاشته واضغط TV/RADIO لو لزم."
                 if (list.isEmpty()) {
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("raw", dbg.toString()))
