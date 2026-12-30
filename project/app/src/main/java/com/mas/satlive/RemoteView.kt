@@ -67,6 +67,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun streaming(): Boolean
         /** تبديل القائمة بين القنوات (٠) والمحطات (١). */
         fun onListKind(kind: Int)
+        /** اتغيّرت القناة من الريموت: نافذة البث المصغّرة تعيد التشغيل. */
+        fun onChannelKey()
     }
 
     private val store = Store(act.applicationContext)
@@ -79,16 +81,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private var currentName = ""
     private var muted = false
 
-    private lateinit var logoImg: ImageView
-    private lateinit var logoInitial: TextView
     private lateinit var tvName: TextView
     private lateinit var tvNum: TextView
-    private lateinit var tvFreq: TextView
-    private lateinit var tvSat: TextView
-    private lateinit var tvVol: TextView
-    private lateinit var volBar: ProgressBar
     private lateinit var tvStatus: TextView
     private var listHost: FrameLayout? = null
+    /** نافذة البث المصغّرة اللي بتاخد سطح الفيديو وقت ما تاب الريموت ظاهر. */
+    val preview: FrameLayout by lazy { FrameLayout(act).apply { setBackgroundColor(Color.BLACK) } }
     private var listAdapter: RecyclerView.Adapter<*>? = null
     private var lamp: View? = null
 
@@ -176,7 +174,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         lamp = View(act).apply {
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(AMBER) }
         }
-        addView(lamp, FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP or Gravity.START).apply { setMargins(dp(14), dp(14), 0, 0) })
+        addView(lamp, FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(4) })
         mountList()
         applyCurrent(lastCur)
     }
@@ -324,19 +322,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
 
-        val logoBox = FrameLayout(act).apply {
-            background = grad(hex("#2A2C42"), hex("#1A1B2A"), hex("#4A4D70"), true, 0)
-            setOnClickListener { refreshNow() }
-            setOnLongClickListener {
-                if (currentName.isNotEmpty()) host.requestLogo(currentName)
-                true
-            }
-        }
-        logoImg = ImageView(act).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)) }
-        logoInitial = TextView(act).apply { textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
-        logoBox.addView(logoImg, FrameLayout.LayoutParams(MATCH, MATCH))
-        logoBox.addView(logoInitial, FrameLayout.LayoutParams(MATCH, MATCH))
-        col.addView(logoBox, LinearLayout.LayoutParams(dp(80), dp(80)).apply { topMargin = dp(2) })
+        // نافذة بث الفيديو للقناة الشغالة على الرسيفر (سطح الفيديو بيتنقل هنا وقت ما التاب ده ظاهر)
+        (preview.parent as? ViewGroup)?.removeView(preview)
+        col.addView(preview, LinearLayout.LayoutParams(MATCH, dp(104)).apply { topMargin = dp(2) })
 
         tvName = txt(13f, Color.WHITE, true).apply { maxLines = 2 }
         col.addView(tvName, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
@@ -393,19 +381,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         }
     }
 
-    fun refreshLogo() { setLogo(currentName) }
-
-    private fun setLogo(name: String) {
-        val bmp = if (name.isEmpty()) null else LogoStore.load(act, name)
-        if (bmp != null) {
-            logoImg.setImageBitmap(bmp)
-            logoInitial.visibility = View.GONE
-        } else {
-            logoImg.setImageDrawable(null)
-            logoInitial.visibility = View.VISIBLE
-            logoInitial.text = name.trim().firstOrNull { it.isLetterOrDigit() }?.toString() ?: "•"
-        }
-    }
+    /** الشعار اتشال من العمود لما مكانه بقى نافذة بث؛ بنسيب النداء عشان باقي الشاشة ما تتأثرش. */
+    fun refreshLogo() { }
 
     private fun applyCurrent(cur: CurChannel?) {
         host.onCurrent(cur)
@@ -413,14 +390,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             currentName = ""
             tvName.text = "غير متصل"
             tvNum.text = ""
-            setLogo("")
             setLamp(RED)
             return
         }
         val name = cleanChannelName(cur.name)
         currentName = name
         tvName.text = name
-        setLogo(name)
         val chs = store.channels
         val pos = chs.indexOfFirst { (it.id >= 0 && it.id == cur.id) || norm(it.name) == norm(name) }
         tvNum.text = "رقم القناة: " + (if (pos >= 0) "${pos + 1}" else "—")
@@ -504,6 +479,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             "mute" -> muted = !muted
             "volumn_up", "volumn_down" -> muted = false
         }
-        if (name in chKeys) postDelayed({ refreshNow() }, 1500)
+        if (name in chKeys) {
+            postDelayed({ refreshNow() }, 1500)
+            host.onChannelKey()
+        }
     }
 }

@@ -21,7 +21,10 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** تاب التفعيل: كود الجهاز، الخطط، كود التفعيل أو التمديد. */
+/**
+ * تاب التفعيل: صفحة واحدة بلا تمرير — كود الجهاز، الخطط كأزرار،
+ * وخانة كود التفعيل أو التمديد. كل حاجة على قد الشاشة.
+ */
 class ActivationPanel(private val act: AppCompatActivity, private val onChanged: () -> Unit) {
     val view: View
     private lateinit var tvState: TextView
@@ -31,77 +34,106 @@ class ActivationPanel(private val act: AppCompatActivity, private val onChanged:
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
     private fun dp(v: Int) = UiKit.dp(act, v)
 
+    /** الخطط كلها مع المشاهدة. الاسم اللي بيروح للمطوّر في واتساب. */
     private val plans = listOf(
-        "يومان مجاناً للتجربة" to "تجربة",
-        "٣ شهور — ٢٠ جنيه" to "٣ شهور (٢٠ جنيه)",
-        "٦ شهور — ٣٠ جنيه" to "٦ شهور (٣٠ جنيه)",
-        "سنة — ٥٠ جنيه (مع المشاهدة)" to "سنة مع المشاهدة (٥٠ جنيه)",
-        "دائم — ١٠٠ جنيه (مع المشاهدة)" to "دائم مع المشاهدة (١٠٠ جنيه)"
+        "10 جنيه — 3 شهور" to "3 شهور (10 جنيه)",
+        "20 جنيه — 6 شهور" to "6 شهور (20 جنيه)",
+        "30 جنيه — سنة" to "سنة (30 جنيه)",
+        "40 جنيه — دائم" to "دائم (40 جنيه)"
     )
 
     init {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
-            setPadding(dp(18), dp(16), dp(18), dp(30))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
         }
         fun tv(t: String, size: Float, color: Int = Color.WHITE, bold: Boolean = false) = TextView(act).apply {
             text = t; textSize = size; setTextColor(color)
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
-        fun lp(top: Int = 8) = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(top) }
+        fun lp(top: Int = 6) = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(top) }
 
-        col.addView(tv("الاشتراك والتفعيل", 20f, Color.parseColor("#FF9800"), true).apply { gravity = Gravity.CENTER }, lp(0))
-        tvState = tv("", 16f, Color.WHITE, true).apply {
+        col.addView(tv("الاشتراك والتفعيل", 18f, Color.parseColor("#FF9800"), true)
+            .apply { gravity = Gravity.CENTER }, lp(0))
+
+        tvState = tv("", 14f, Color.WHITE, true).apply {
             gravity = Gravity.CENTER
-            background = UiKit.grad(act, Color.parseColor("#2A2C44"), Color.parseColor("#181A2C"), Color.parseColor("#4A4D70"), false, 16)
-            setPadding(dp(12), dp(14), dp(12), dp(14))
+            background = UiKit.grad(act, Color.parseColor("#2A2C44"), Color.parseColor("#181A2C"), Color.parseColor("#4A4D70"), false, 14)
+            setPadding(dp(10), dp(10), dp(10), dp(10))
         }
-        col.addView(tvState, lp(12))
+        col.addView(tvState, lp(8))
 
-        col.addView(tv("كود جهازك (أرسله للمطوّر):", 13f, Color.LTGRAY), lp(16))
-        col.addView(tv(License.deviceCode(act), 22f, Color.parseColor("#FFB74D"), true).apply {
-            gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
-        }, lp(4))
-        col.addView(MaterialButton(act).apply {
-            text = "نسخ كود الجهاز"
+        // كود الجهاز وبجانبه زر النسخ — سطر واحد
+        val codeRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        codeRow.addView(MaterialButton(act).apply {
+            text = "نسخ"
+            textSize = 12f
+            minWidth = 0
             setOnClickListener { Clicks.tick(act); copy(License.deviceCode(act)) }
-        }, lp(4))
+        }, LinearLayout.LayoutParams(WRAP, dp(40)))
+        codeRow.addView(tv(License.deviceCode(act), 17f, Color.parseColor("#FFB74D"), true).apply {
+            gravity = Gravity.CENTER; typeface = Typeface.MONOSPACE; setTextIsSelectable(true)
+        }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(6) })
+        col.addView(codeRow, lp(8))
 
-        col.addView(tv("الخطط", 15f, Color.parseColor("#FF9800"), true), lp(16))
-        col.addView(tv(plans.joinToString("\n") { "• " + it.first }, 14f).apply { setLineSpacing(0f, 1.3f) }, lp(4))
+        col.addView(tv("خطط الاشتراك (كلها مع المشاهدة)", 13f, Color.parseColor("#FF9800"), true), lp(6))
+
+        // أزرار الخطط: صفّان، كل زر بيبعت الاسم للمطوّر
+        fun planBtn(i: Int): TextView = TextView(act).apply {
+            text = plans[i].first
+            textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = dp(40)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = UiKit.keyBg(act, Color.parseColor("#34364F"), Color.parseColor("#FF9800"), false, 18)
+            setOnClickListener { Clicks.tick(act); openWhatsapp(plans[i].second) }
+        }
+        val rowPlans1 = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        rowPlans1.addView(planBtn(0), LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        rowPlans1.addView(planBtn(1), LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        col.addView(rowPlans1, lp(4))
+        val rowPlans2 = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        rowPlans2.addView(planBtn(2), LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        rowPlans2.addView(planBtn(3), LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        col.addView(rowPlans2, lp(4))
 
         col.addView(LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = UiKit.grad(act, Color.parseColor("#2BD36E"), Color.parseColor("#1AA654"), Color.parseColor("#7FE8A9"), false, 28)
-            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = UiKit.grad(act, Color.parseColor("#2BD36E"), Color.parseColor("#1AA654"), Color.parseColor("#7FE8A9"), false, 24)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
             elevation = dp(4).toFloat()
             isClickable = true
             setOnClickListener { Clicks.tick(act); askPlanThenWhatsapp() }
-            addView(tv("💬", 22f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(38), dp(38)))
-            addView(tv("طلب التفعيل من المطوّر عبر واتساب", 15f, Color.WHITE, true).apply {
-                setPadding(dp(10), 0, 0, 0)
+            addView(tv("💬", 18f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(dp(30), dp(30)))
+            addView(tv("طلب التفعيل من المطوّر عبر واتساب", 13f, Color.WHITE, true).apply {
+                setPadding(dp(8), 0, 0, 0)
             }, LinearLayout.LayoutParams(0, WRAP, 1f))
-        }, lp(16))
+        }, lp(10))
 
-        col.addView(tv("كود التفعيل أو كود التمديد", 15f, Color.parseColor("#FF9800"), true), lp(18))
+        col.addView(tv("كود التفعيل أو كود التمديد", 13f, Color.parseColor("#FF9800"), true), lp(8))
         etCode = EditText(act).apply {
             hint = "الصق الكود هنا"; setHintTextColor(Color.GRAY); setTextColor(Color.WHITE)
-            typeface = Typeface.MONOSPACE; textSize = 12f
-            minLines = 3; gravity = Gravity.TOP or Gravity.START
+            typeface = Typeface.MONOSPACE; textSize = 11f
+            minLines = 1; maxLines = 3
+            gravity = Gravity.TOP or Gravity.START
             layoutDirection = View.LAYOUT_DIRECTION_LTR
         }
-        col.addView(etCode, lp(4))
+        col.addView(etCode, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(2) })
         val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
         row.addView(MaterialButton(act).apply {
             text = "لصق"
             setOnClickListener { Clicks.tick(act); paste() }
-        }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginEnd = dp(6) })
+        }, LinearLayout.LayoutParams(0, dp(42), 1f).apply { marginEnd = dp(6) })
         row.addView(MaterialButton(act).apply {
             text = "تفعيل"
             setOnClickListener { Clicks.tick(act); activate() }
-        }, LinearLayout.LayoutParams(0, WRAP, 2f))
+        }, LinearLayout.LayoutParams(0, dp(42), 2f))
         col.addView(row, lp(6))
 
         view = col

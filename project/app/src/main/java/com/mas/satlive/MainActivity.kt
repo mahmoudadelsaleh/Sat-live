@@ -6,9 +6,11 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
@@ -137,7 +139,7 @@ class Store(ctx: Context) {
         get() = i("volest", 16)
         set(v) { pi("volest", v) }
     var orientMode: Int
-        get() = i("orient", 0)
+        get() = i("orient", 1)
         set(v) { pi("orient", v) }
     var imported: Boolean
         get() = p.getBoolean("imported", false)
@@ -302,6 +304,7 @@ class MainActivity : AppCompatActivity() {
     private var listKind = 0
     private var floatingMode = false
     private var liveNum = -1
+    private var previewActive = false
     private var liveName = ""
     private lateinit var btnTp: TextView
     private lateinit var btnMode: TextView
@@ -340,6 +343,9 @@ class MainActivity : AppCompatActivity() {
     private var filter = ""
     private var rates: MutableMap<Int, Rate> = mutableMapOf()
     private var settingsDialog: AlertDialog? = null
+    private var controlsDlg: AlertDialog? = null
+    private var quickBarView: LinearLayout? = null
+    private var topRightView: LinearLayout? = null
 
     private val pickLogo = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null && logoTarget.isNotEmpty()) {
@@ -406,9 +412,18 @@ class MainActivity : AppCompatActivity() {
         val btnFull = TextView(this).apply {
             text = "⛶"; textSize = 26f; setTextColor(Color.WHITE)
             setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnClickListener { toggleFullscreen() }
+            setOnClickListener { Clicks.tick(this@MainActivity); toggleFullscreen() }
         }
-        videoBox.addView(btnFull, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
+        val btnCtl = TextView(this).apply {
+            text = "☰"; textSize = 24f; setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            setOnClickListener { Clicks.tick(this@MainActivity); showControls() }
+        }
+        val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        topRight.addView(btnCtl)
+        topRight.addView(btnFull)
+        topRightView = topRight
+        videoBox.addView(topRight, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
         btnPrevOv = TextView(this).apply {
             text = "‹"; textSize = 48f; setTextColor(Color.WHITE); visibility = View.GONE
             setPadding(dp(16), 0, dp(16), 0); setOnClickListener { step(-1) }
@@ -514,7 +529,7 @@ class MainActivity : AppCompatActivity() {
         updateToggleLabels()
         updateBufLabel()
 
-        root.addView(panel, LinearLayout.LayoutParams(MATCH, WRAP))
+        // كل أزرار المشاهدة اتلمّت في أيقونة واحدة على الفيديو (☰)، فمفيش شريط تحت الفيديو
 
         // قائمة القنوات والمحطات بقت فوق الفيديو، وتظهر عند الطلب من الأزرار
         adapter = ChannelAdapter()
@@ -542,6 +557,7 @@ class MainActivity : AppCompatActivity() {
         quickBar.addView(qbtn("📺") { toggleList(0) })
         quickBar.addView(qbtn("📻") { toggleList(1) })
         quickBar.addView(qbtn("⧉") { enterPip() })
+        quickBarView = quickBar
         videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
         remotePage = RemoteView(this, object : RemoteView.Host {
             override fun requestLogo(name: String) { logoTarget = name; pickLogo.launch(arrayOf("image/*")) }
@@ -549,6 +565,7 @@ class MainActivity : AppCompatActivity() {
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
             override fun onRadioKey() { askRadio() }
             override fun streaming(): Boolean = started && !stopped
+            override fun onChannelKey() { if (currentPage == 0) startLivePreview() }
             override fun onListKind(kind: Int) {
                 if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
                 listKind = kind
@@ -617,7 +634,7 @@ class MainActivity : AppCompatActivity() {
         OverlayService.stopIt(this)
         player.attachViews(vlcLayout, null, false, true)
         player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
-        if (!scanning) current?.let { play(it) }
+        window.decorView.post { applyPageVideo() }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else checkReceiverOnStart()
     }
@@ -626,7 +643,7 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         started = false
         // ولو البرنامج مخفي ورا الزر العائم، البث بيفضل شغال
-        if (!floatingMode) { stopPlayback(); player.detachViews() }
+        if (!floatingMode && !isInPictureInPictureMode) { stopPlayback(); player.detachViews() }
     }
 
     override fun onDestroy() {
@@ -720,12 +737,9 @@ class MainActivity : AppCompatActivity() {
         currentPage = pos
         selectTab(pos)
         refreshHeader()
-        if (pos == 1) {
-            viewerOpened = true
-            if (stopped && started) current?.let { startStream(it) }
-        } else {
-            remotePage.refreshNow()
-        }
+        if (pos == 1) viewerOpened = true
+        applyPageVideo()
+        if (pos != 0 && pos != 1) remotePage.refreshNow()
         applyOrientationForPage()
     }
 
@@ -889,7 +903,9 @@ class MainActivity : AppCompatActivity() {
             MediaPlayer.Event.EncounteredError, MediaPlayer.Event.EndReached -> {
                 if (!stopped) {
                     spinner.visibility = View.VISIBLE
-                    handler.postDelayed({ current?.let { play(it) } }, 2000)
+                    handler.postDelayed({
+                        if (previewActive) startLivePreview() else current?.let { play(it) }
+                    }, 2000)
                 }
             }
         }
@@ -1385,6 +1401,15 @@ class MainActivity : AppCompatActivity() {
         }
         listKind = kind
         refreshList()
+        // قائمة ضيقة شفافة على جنب الشاشة في الوضع العرضي (٣٠٪ من العرض)
+        val w = (resources.displayMetrics.widthPixels * 0.30f).toInt().coerceAtLeast(dp(150))
+        (listOverlay.layoutParams as? FrameLayout.LayoutParams)?.let {
+            it.width = w
+            it.height = MATCH
+            it.topMargin = 0
+            it.gravity = Gravity.END or Gravity.TOP
+            listOverlay.layoutParams = it
+        }
         listOverlay.visibility = View.VISIBLE
     }
 
@@ -1404,18 +1429,69 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** الصورة في صورة من نافذة الفيديو نفسها، بمستطيلها عشان الحركة تطلع منها. */
     private fun enterPip() {
-        try {
-            val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
-            enterPictureInPictureMode(b)
-        } catch (e: Exception) {
-            toast("الصورة في صورة مش متاحة على الجهاز ده")
+        if (!packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            AlertDialog.Builder(this)
+                .setTitle("صورة في صورة")
+                .setMessage("الموبايل ده ما بيدعمش صورة في صورة، فمش هينفع نعرض الفيديو في نافذة صغيرة فوق التطبيقات.")
+                .setPositiveButton("حسناً", null)
+                .show()
+            return
         }
+        if (isInPictureInPictureMode) return
+        if (currentPage != 1) pager.currentItem = 1
+        val params = PictureInPictureParams.Builder()
+            .setAspectRatio(Rational(16, 9))
+            .apply { videoSourceRect()?.let { setSourceRectHint(it) } }
+            .build()
+        val ok = try { enterPictureInPictureMode(params) } catch (e: Exception) { false }
+        if (!ok) {
+            AlertDialog.Builder(this)
+                .setTitle("صورة في صورة")
+                .setMessage(
+                    "الجهاز رفض تشغيل صورة في صورة.\n\n" +
+                        "في موبايلات بتقفلها من إعدادات النظام — افتح إعدادات الشاشة أو التطبيقات، " +
+                        "اسمح بها لسات لايف 2، وجرّب تاني."
+                )
+                .setPositiveButton("حسناً", null)
+                .show()
+        }
+    }
+
+    /** مستطيل نافذة الفيديو على الشاشة، مقصوص على حدود الشاشة. */
+    private fun videoSourceRect(): Rect? {
+        val v = videoBox
+        if (v.width <= 0 || v.height <= 0) return null
+        val loc = IntArray(2)
+        v.getLocationOnScreen(loc)
+        val dm = resources.displayMetrics
+        val l = loc[0].coerceIn(0, dm.widthPixels)
+        val t = loc[1].coerceIn(0, dm.heightPixels)
+        val r = (loc[0] + v.width).coerceIn(0, dm.widthPixels)
+        val b = (loc[1] + v.height).coerceIn(0, dm.heightPixels)
+        if (r <= l || b <= t) return null
+        return Rect(l, t, r, b)
     }
 
     override fun onPictureInPictureModeChanged(isInPip: Boolean, c: Configuration) {
         super.onPictureInPictureModeChanged(isInPip, c)
-        if (isInPip && ::listOverlay.isInitialized) listOverlay.visibility = View.GONE
+        if (isInPip) {
+            controlsDlg?.dismiss()
+            if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE
+            quickBarView?.visibility = View.GONE
+            topRightView?.visibility = View.GONE
+            nowPlaying.visibility = View.GONE
+            spinner.visibility = View.GONE
+            header.visibility = View.GONE
+            tabs.visibility = View.GONE
+        } else {
+            quickBarView?.visibility = View.VISIBLE
+            topRightView?.visibility = View.VISIBLE
+            nowPlaying.visibility = View.VISIBLE
+            header.visibility = View.VISIBLE
+            tabs.visibility = View.VISIBLE
+        }
     }
 
     private fun floatPhotoPath(): String = java.io.File(filesDir, "float_photo").absolutePath
@@ -1439,6 +1515,129 @@ class MainActivity : AppCompatActivity() {
         }
         floatingMode = true
         moveTaskToBack(true)
+    }
+
+    // ───── التحكم على الفيديو وصاحب سطح البث ─────
+
+    /** كل أزرار المشاهدة في أيقونة واحدة على الفيديو. */
+    private fun showControls() {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(10), dp(6), dp(10), dp(6))
+        }
+        lateinit var delayBtn: TextView
+        fun b(t: String, a: () -> Unit): TextView = TextView(this).apply {
+            text = t; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            minHeight = dp(46)
+            setPadding(dp(6), dp(8), dp(6), dp(8))
+            background = UiKit.keyBg(this@MainActivity, Color.parseColor("#3A3D5C"), Color.parseColor("#FF9800"), false, 22)
+            setOnClickListener { Clicks.tick(this@MainActivity); a() }
+        }
+        fun row(vararg v: TextView) {
+            val r = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            for (x in v) r.addView(x, LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(3), dp(3), dp(3), dp(3)) })
+            col.addView(r)
+        }
+        row(
+            b("السابقة") { step(-1) },
+            b("التالية") { step(1) },
+            b("كتم") { toggleMute() }
+        )
+        row(
+            b("صوت −") { vol(AudioManager.ADJUST_LOWER) },
+            b("صوت +") { vol(AudioManager.ADJUST_RAISE) },
+            b("حجم الشاشة") { cycleOrient() }
+        )
+        delayBtn = b("تأخير البث: ${store.delaySec} ث") {
+            bumpBuffer()
+            delayBtn.text = "تأخير البث: ${store.delaySec} ث"
+        }
+        delayBtn.setOnLongClickListener { resetBuffer(); delayBtn.text = "تأخير البث: ${store.delaySec} ث"; true }
+        row(delayBtn, b("تصفير") { resetBuffer(); delayBtn.text = "تأخير البث: ${store.delaySec} ث" })
+        row(
+            b("📺 القنوات") { toggleList(0); dismissControls() },
+            b("📻 المحطات") { toggleList(1); dismissControls() },
+            b("بحث") { searchDialog() }
+        )
+        row(
+            b("🔄 تحديث القنوات") { importFromReceiver() },
+            b("◱ زر عائم") { startFloating() }
+        )
+        row(
+            b("نفس التردد") { toggleSameTp() },
+            b("مع التلفاز") { toggleMode() }
+        )
+        controlsDlg = AlertDialog.Builder(this)
+            .setTitle("التحكم")
+            .setView(ScrollView(this).apply { addView(col) })
+            .setNegativeButton("تم") { _, _ -> }
+            .create()
+        controlsDlg?.show()
+    }
+
+    private fun dismissControls() { controlsDlg?.dismiss() }
+
+    private fun searchDialog() {
+        val e = EditText(this).apply {
+            hint = "اسم القناة أو رقمها"; setText(filter); setSingleLine()
+            setTextColor(Color.WHITE); setHintTextColor(Color.GRAY)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("بحث في القائمة")
+            .setView(e)
+            .setPositiveButton("بحث") { _, _ ->
+                filter = e.text.toString()
+                listOverlay.visibility = View.VISIBLE
+                refreshList()
+            }
+            .setNegativeButton("مسح") { _, _ -> filter = ""; refreshList() }
+            .show()
+    }
+
+    /** سطح الفيديو واحد بس: بيتنقل بين تاب الريموت وتاب المشاهدة حسب اللي قدام. */
+    private fun moveVideoTo(host: FrameLayout) {
+        if (vlcLayout.parent === host) return
+        try { player.detachViews() } catch (e: Exception) { }
+        (vlcLayout.parent as? ViewGroup)?.removeView(vlcLayout)
+        host.addView(vlcLayout, FrameLayout.LayoutParams(MATCH, MATCH))
+        try {
+            player.attachViews(vlcLayout, null, false, true)
+            player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+        } catch (e: Exception) { }
+    }
+
+    /** القناة الشغالة على الرسيفر من الرابط الثابت /live/ — بتعيد التشغيل لما القناة تتغير. */
+    private fun startLivePreview() {
+        if (!started) return
+        handler.removeCallbacksAndMessages(null)
+        stopped = false
+        previewActive = true
+        try {
+            val ms = store.bufferFor(0, rates)
+            val m = Media(libVLC, Uri.parse(store.url(0)))
+            m.setHWDecoderEnabled(true, false)
+            m.addOption(":network-caching=$ms")
+            m.addOption(":live-caching=$ms")
+            player.setMedia(m)
+            m.release()
+            player.play()
+        } catch (e: Exception) { }
+    }
+
+    private fun applyPageVideo() {
+        if (!started) return
+        when (currentPage) {
+            0 -> { moveVideoTo(remotePage.preview); startLivePreview() }
+            1 -> {
+                moveVideoTo(videoBox)
+                if (previewActive || stopped) {
+                    previewActive = false
+                    current?.let { startStream(it) }
+                }
+            }
+        }
     }
 
     // ───── محوّل القائمة ─────
