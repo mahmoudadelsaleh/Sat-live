@@ -19,6 +19,12 @@ android {
     buildTypes {
         release { isMinifyEnabled = false }
     }
+    // BouncyCastle بيجي بثلاث نسخ من نفس الملف، وده بيوقف الدمج
+    packaging {
+        resources {
+            excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF"
+        }
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
