@@ -287,6 +287,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabs: LinearLayout
     private lateinit var tabRemote: TextView
     private lateinit var tabView: TextView
+    private var tabViews: List<TextView> = emptyList()
+    private var activationPanel: ActivationPanel? = null
     private lateinit var pager: ViewPager2
     private lateinit var remotePage: RemoteView
     private lateinit var btnOrient: TextView
@@ -492,19 +494,25 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(4))
         }
-        tabRemote = TextView(this).apply {
-            text = "الريموت"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 0 }
+        // أربع تابات: الريموت، المشاهدة، التفعيل، الإعدادات
+        activationPanel = ActivationPanel(this) { refreshList() }
+        val pages = listOf(remotePage, root, activationPanel!!.view, buildSettingsPage())
+        val titles = listOf("الريموت", "المشاهدة", "التفعيل", "الإعدادات")
+        tabViews = titles.mapIndexed { i, title ->
+            TextView(this).apply {
+                text = title; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+                setPadding(dp(6), dp(8), dp(6), dp(8))
+                setOnClickListener {
+                    Clicks.tick(this@MainActivity)
+                    pager.currentItem = i
+                }
+            }
         }
-        tabView = TextView(this).apply {
-            text = "المشاهدة"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 1 }
-        }
-        tabs.addView(tabRemote)
-        tabs.addView(tabView)
+        for (t in tabViews) tabs.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
 
         pager = ViewPager2(this)
-        pager.adapter = PagesAdapter(listOf(remotePage, root))
+        pager.adapter = PagesAdapter(pages)
         pager.offscreenPageLimit = 1
         pager.registerOnPageChangeCallback(object : ViewPager2.OnPageChangeCallback() {
             override fun onPageSelected(position: Int) { onPageChanged(position) }
@@ -647,6 +655,15 @@ class MainActivity : AppCompatActivity() {
     private fun selectTab(i: Int) {
         val on = Color.parseColor("#FF9800")
         val off = Color.parseColor("#9E9E9E")
+        if (tabViews.isNotEmpty()) {
+            for ((k, t) in tabViews.withIndex()) {
+                t.setTextColor(if (k == i) on else off)
+                t.paintFlags = if (k == i) t.paintFlags or Paint.UNDERLINE_TEXT_FLAG
+                else t.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+            }
+            if (i == 2) activationPanel?.refresh()
+            return
+        }
         tabRemote.setTextColor(if (i == 0) on else off)
         tabView.setTextColor(if (i == 1) on else off)
         tabRemote.paintFlags = if (i == 0) tabRemote.paintFlags or Paint.UNDERLINE_TEXT_FLAG
@@ -931,7 +948,9 @@ class MainActivity : AppCompatActivity() {
 
     // ───── الإعدادات ─────
 
-    private fun showSettings() {
+    private class Form(val view: View, val save: () -> Unit)
+
+    private fun buildSettingsForm(): Form {
         val ll = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -987,31 +1006,65 @@ class MainActivity : AppCompatActivity() {
                 if (t.isNullOrBlank()) toast("لا يوجد نص منسوخ") else importM3u(t)
             }
         })
+        val save: () -> Unit = {
+            store.host = fHost.text.toString()
+            store.streamPort = fSp.text.toString().toIntOrNull() ?: 9891
+            store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
+            store.webPath = fPath.text.toString().ifBlank { "/" }
+            store.user = fUser.text.toString()
+            store.pass = fPass.text.toString()
+            store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)
+            store.thresholdKbps = fThr.text.toString().toIntOrNull() ?: 3500
+            updateBufLabel()
+            store.hideHeavy = cb.isChecked
+            store.webHttps = cbHttps.isChecked
+            store.useIds = cbIds.isChecked
+            store.syncReceiver = cbSync.isChecked
+            store.okAfterDigits = cbOk.isChecked
+            ReceiverApi.reset()
+            loginErrorShown = false
+            updateToggleLabels()
+            refreshList()
+            current?.let { play(it) }
+        }
+        return Form(ll, save)
+    }
+
+    private fun showSettings() {
+        val form = buildSettingsForm()
         settingsDialog = AlertDialog.Builder(this)
             .setTitle("الإعدادات")
-            .setView(ScrollView(this).apply { addView(ll) })
-            .setPositiveButton("حفظ") { _, _ ->
-                store.host = fHost.text.toString()
-                store.streamPort = fSp.text.toString().toIntOrNull() ?: 9891
-                store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
-                store.webPath = fPath.text.toString().ifBlank { "/" }
-                store.user = fUser.text.toString()
-                store.pass = fPass.text.toString()
-                store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)
-                store.thresholdKbps = fThr.text.toString().toIntOrNull() ?: 3500
-                updateBufLabel()
-                store.hideHeavy = cb.isChecked
-                store.webHttps = cbHttps.isChecked
-                store.useIds = cbIds.isChecked
-                store.syncReceiver = cbSync.isChecked
-                store.okAfterDigits = cbOk.isChecked
-                ReceiverApi.reset()
-                updateToggleLabels()
-                refreshList()
-                current?.let { play(it) }
-            }
+            .setView(ScrollView(this).apply { addView(form.view) })
+            .setPositiveButton("حفظ") { _, _ -> form.save() }
             .setNegativeButton("إلغاء", null)
             .show()
+    }
+
+    /** تاب الإعدادات: نفس الحقول داخل الصفحة. */
+    private fun buildSettingsPage(): View {
+        val form = buildSettingsForm()
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(14), dp(10), dp(14), dp(24))
+        }
+        col.addView(TextView(this).apply {
+            text = "الإعدادات"; textSize = 20f; setTextColor(Color.parseColor("#FF9800"))
+            setTypeface(typeface, android.graphics.Typeface.BOLD); gravity = Gravity.CENTER
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(form.view, LinearLayout.LayoutParams(MATCH, WRAP))
+        col.addView(MaterialButton(this).apply {
+            text = "حفظ الإعدادات"
+            setOnClickListener {
+                Clicks.tick(this@MainActivity)
+                form.save()
+                toast("تم الحفظ ✓")
+            }
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16) })
+        return ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F0E2A"))
+            addView(col)
+        }
     }
 
     private fun importFromReceiver(silent: Boolean = false) {
