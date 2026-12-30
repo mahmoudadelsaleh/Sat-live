@@ -55,6 +55,13 @@ class InfoActivity : AppCompatActivity() {
             para("يستخدم التطبيق مكتبة libVLC من مشروع VideoLAN (رخصة LGPL v2.1 أو أحدث). الشيفرة المصدرية للمكتبة متاحة على videolan.org.")
             head("المطوّر")
             para("أ. محمود عادل صالح\nمعلم رياضيات ومطوّر تقنيات تعليمية، يبني منصات وأدوات تعليمية للطلاب في المراحل الابتدائية والإعدادية والثانوية، ومنها التعليم الأزهري.\nهذا التطبيق أحد مشاريعه البرمجية.")
+            // سطر واحد رفيع تحت اسمه، من غير شعار
+            col.addView(TextView(this).apply {
+                text = "بمساعدة Instinct"
+                textSize = 11f
+                setTextColor(Color.parseColor("#8A8A96"))
+                gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
             col.addView(MaterialButton(this).apply {
                 text = "طريقة التشغيل"
                 setOnClickListener { startActivity(Intent(this@InfoActivity, InfoActivity::class.java).putExtra("mode", "help")) }
