@@ -13,6 +13,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.media.AudioManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.provider.Settings
 import android.os.Build
@@ -366,6 +367,23 @@ class MainActivity : AppCompatActivity() {
     private var settingsDialog: AlertDialog? = null
     private var controlsDlg: AlertDialog? = null
     private var licGate: License.Gate? = null
+    private var pendingCapture = ""
+    private val projMgr by lazy {
+        getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    }
+    private val askProjection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val act = pendingCapture
+        pendingCapture = ""
+        if (res.resultCode == RESULT_OK && res.data != null && act.isNotEmpty()) {
+            CaptureService.listener = { msg -> runOnUiThread { onCaptureMsg(msg) } }
+            val i = Intent(this, CaptureService::class.java).setAction(act)
+                .putExtra(CaptureService.EXTRA_CODE, res.resultCode)
+                .putExtra(CaptureService.EXTRA_DATA, res.data)
+            try { startForegroundService(i) } catch (e: Exception) { toast("تعذّر بدء الالتقاط") }
+        } else {
+            toast("من غير إذن التقاط الشاشة مش هينفع")
+        }
+    }
     /** منتهي الاشتراك: الصورة نافذة صغيرة نضيفة بدون أي زر عليها. */
     private var gateChrome = false
     private lateinit var gateNotice: TextView
@@ -1998,10 +2016,34 @@ class MainActivity : AppCompatActivity() {
 
     // ───── شريط القنوات على المشغّل ─────
 
+    private fun startCapture(action: String) {
+        if (action == CaptureService.ACTION_STOP) {
+            try { startService(Intent(this, CaptureService::class.java).setAction(action)) } catch (e: Exception) { }
+            return
+        }
+        pendingCapture = action
+        try {
+            askProjection.launch(projMgr.createScreenCaptureIntent())
+        } catch (e: Exception) {
+            toast("التقاط الشاشة مش متاح على الجهاز ده")
+        }
+    }
+
+    private fun onCaptureMsg(msg: String) {
+        when {
+            msg.startsWith("shot-ok") -> toast("اتحفظت اللقطة في " + msg.substringAfter(':', "Pictures/SatLive"))
+            msg == "shot-fail" -> toast("تعذّر حفظ اللقطة")
+            msg == "rec-start" -> { toast("بدأ التسجيل — زر الإيقاف في الإشعار أو من الشريط"); refreshStrip(items()) }
+            msg == "rec-stop" -> { toast("خلص التسجيل"); refreshStrip(items()) }
+            msg.startsWith("rec-saved") -> toast("اتحفظ في " + msg.substringAfter(':', ""))
+            msg.startsWith("fail:") -> toast(msg.removePrefix("fail:"))
+        }
+    }
+
     /** شريط مفرود: أيقونات صغيرة على الحافة كلها مرة واحدة، شفاف، وبيتلم بضغطة أو بعد ثانيتين. */
     private fun refreshStrip(list: List<Channel>) {
         stripRow.removeAllViews()
-        val max = 12
+        val max = 8   // مع الأربع أزرار بيفضل كل زر في الشريط بحجم ينضغط
         val shown = list.take(max)
         for (c in shown) {
             val cell = TextView(this).apply {
@@ -2024,7 +2066,43 @@ class MainActivity : AppCompatActivity() {
                 textSize = 10f; setTextColor(Color.parseColor("#CFD0DA")); gravity = Gravity.CENTER
             }, LinearLayout.LayoutParams(0, dp(28), 0.8f))
         }
+
+        // أزرار الشريط: البفر، اللقطة، تسجيل فيديو، تسجيل صوت
+        stripRow.addView(TextView(this).apply {
+            text = "🎚"; textSize = 12f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#66000000"), Color.parseColor("#33000000"), Color.parseColor("#66FFFFFF"), true, 0)
+            setOnClickListener {
+                Clicks.tick(this@MainActivity)
+                bumpBuffer()
+                toast("تأخير البث: ${store.delaySec} ث")
+            }
+            setOnLongClickListener { resetBuffer(); toast("تأخير البث: ${store.delaySec} ث"); true }
+        }, LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+
+        stripRow.addView(stripIcon("📷", false) { startCapture(CaptureService.ACTION_SHOT) })
+
+        val recVideo = CaptureService.recordingVideo
+        stripRow.addView(stripIcon("⏺", recVideo) {
+            startCapture(if (recVideo) CaptureService.ACTION_STOP else CaptureService.ACTION_REC_VIDEO)
+        })
+
+        val recAudio = CaptureService.recordingAudio
+        stripRow.addView(stripIcon("🎙", recAudio) {
+            startCapture(if (recAudio) CaptureService.ACTION_STOP else CaptureService.ACTION_REC_AUDIO)
+        })
     }
+
+    private fun stripIcon(t: String, active: Boolean, a: () -> Unit): TextView = TextView(this).apply {
+        text = t; textSize = 12f; gravity = Gravity.CENTER
+        setTextColor(if (active) Color.parseColor("#FF5252") else Color.WHITE)
+        background = UiKit.grad(
+            this@MainActivity,
+            if (active) Color.parseColor("#66FF5252") else Color.parseColor("#66000000"),
+            Color.parseColor("#33000000"), Color.parseColor("#66FFFFFF"), true, 0
+        )
+        setOnClickListener { Clicks.tick(this@MainActivity); a() }
+    }.also { it.layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(2), 0, dp(2), 0) } }
 
     /** صف واحد أفقي: كل قناة شريحة صغيرة برقمها واسمها، وتنضغط تشغّل. */
     inner class StripAdapter : RecyclerView.Adapter<StripAdapter.VH>() {
