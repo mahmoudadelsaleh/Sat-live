@@ -1682,6 +1682,7 @@ class MainActivity : AppCompatActivity() {
         quickBarView?.visibility = if (chrome) View.VISIBLE else View.GONE
         topRightView?.visibility = if (chrome) View.VISIBLE else View.GONE
         if (::nowPlaying.isInitialized) nowPlaying.visibility = if (chrome) View.VISIBLE else View.GONE
+        if (gateChrome) { locked = false; if (::lockChip.isInitialized) lockChip.visibility = View.GONE }
         if (gateChrome && fullscreen) exitVideoFullscreen()
         applyVideoSize()
         if (!gateChrome) applyOrientationForPage()
@@ -1831,6 +1832,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showInd(t: String) {
+        if (gateChrome) return
         indicator.animate().cancel()
         indicator.alpha = 1f
         indicator.text = t
@@ -1845,8 +1847,9 @@ class MainActivity : AppCompatActivity() {
     /** قفل الفيديو: الأزرار اللي على الصورة تختفي، واللمس ما بيعملش حاجة غير ثلاث ضغطات. */
     private fun setLocked(v: Boolean) {
         locked = v
-        if (::lockChip.isInitialized) lockChip.visibility = if (v) View.VISIBLE else View.GONE
-        val chrome = !v && !isInPictureInPictureMode
+        // منتهي الاشتراك: مفيش أي حاجة على الصورة، ولا شريحة القفل
+        if (::lockChip.isInitialized) lockChip.visibility = if (v && !gateChrome) View.VISIBLE else View.GONE
+        val chrome = !v && !gateChrome && !isInPictureInPictureMode
         quickBarView?.visibility = if (chrome) View.VISIBLE else View.GONE
         topRightView?.visibility = if (chrome) View.VISIBLE else View.GONE
         if (::nowPlaying.isInitialized) nowPlaying.visibility = if (chrome) View.VISIBLE else View.GONE
