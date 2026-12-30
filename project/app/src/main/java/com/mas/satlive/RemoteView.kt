@@ -97,6 +97,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private val GREEN = hex("#66BB6A")
     private val ORANGE = hex("#FFB74D")
     private val RED = hex("#EF5350")
+    private val AMBER = hex("#FFC107")
 
     private val chKeys = setOf(
         "channel_up", "channel_down", "up", "down", "enter", "recall", "tv_radio", "fav", "pageup", "pagedown",
