@@ -37,11 +37,5 @@
         <activity android:name=".DiagActivity" android:exported="false" />
         <activity android:name=".MediaShareActivity" android:exported="false" />
         <activity android:name=".InfoActivity" android:exported="false" />
-        <activity android:name=".TvRemoteActivity" android:exported="false" />
-        <activity
-            android:name=".GamepadActivity"
-            android:exported="false"
-            android:screenOrientation="sensorLandscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
     </application>
 </manifest>

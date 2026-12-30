@@ -659,8 +659,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات", "ريموت Google TV", "ذراع الألعاب", "ضبط الطبق",
-            "مشاركة صور وفيديو", "تشخيص الرسيفر", "طريقة التشغيل", "عن البرنامج والمطوّر", "خروج"
+            "الريموت", "المشاهدة", "الإعدادات", "ضبط الطبق",
+            "مشاركة صور وفيديو", "تشخيص الرسيفر", "عن البرنامج والمطوّر", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
@@ -669,14 +669,11 @@ class MainActivity : AppCompatActivity() {
                     0 -> pager.currentItem = 0
                     1 -> pager.currentItem = 1
                     2 -> showSettings()
-                    3 -> startActivity(Intent(this, TvRemoteActivity::class.java))
-                    4 -> startActivity(Intent(this, GamepadActivity::class.java))
-                    5 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
-                    6 -> startActivity(Intent(this, MediaShareActivity::class.java))
-                    7 -> startActivity(Intent(this, DiagActivity::class.java))
-                    8 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
-                    9 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    10 -> confirmExit()
+                    3 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
+                    4 -> startActivity(Intent(this, MediaShareActivity::class.java))
+                    5 -> startActivity(Intent(this, DiagActivity::class.java))
+                    6 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    7 -> confirmExit()
                 }
             }
             .show()
