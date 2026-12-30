@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.Manifest
 import android.media.AudioManager
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
@@ -370,6 +371,10 @@ class MainActivity : AppCompatActivity() {
     private var pendingCapture = ""
     private val projMgr by lazy {
         getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+    }
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
+        if (ok) launchProjection()
+        else { pendingCapture = ""; toast("التسجيل محتاج إذن الميكروفون") }
     }
     private val askProjection = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         val act = pendingCapture
@@ -2022,9 +2027,20 @@ class MainActivity : AppCompatActivity() {
             return
         }
         pendingCapture = action
+        val needsMic = action == CaptureService.ACTION_REC_VIDEO || action == CaptureService.ACTION_REC_AUDIO
+        if (needsMic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            askMic.launch(Manifest.permission.RECORD_AUDIO)
+        } else {
+            launchProjection()
+        }
+    }
+
+    private fun launchProjection() {
+        if (pendingCapture.isEmpty()) return
         try {
             askProjection.launch(projMgr.createScreenCaptureIntent())
         } catch (e: Exception) {
+            pendingCapture = ""
             toast("التقاط الشاشة مش متاح على الجهاز ده")
         }
     }
