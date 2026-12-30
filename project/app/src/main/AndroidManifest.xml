@@ -30,12 +30,6 @@
         </activity>
 
         <activity android:name=".WebActivity" android:exported="false" />
-        <activity
-            android:name=".SignalActivity"
-            android:exported="false"
-            android:configChanges="orientation|screenSize|keyboardHidden" />
-        <activity android:name=".DiagActivity" android:exported="false" />
-        <activity android:name=".MediaShareActivity" android:exported="false" />
         <activity android:name=".InfoActivity" android:exported="false" />
     </application>
 </manifest>

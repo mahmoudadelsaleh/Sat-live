@@ -659,8 +659,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات", "ضبط الطبق",
-            "مشاركة صور وفيديو", "تشخيص الرسيفر", "عن البرنامج والمطوّر", "خروج"
+            "الريموت", "المشاهدة", "الإعدادات", "عن البرنامج والمطوّر", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
@@ -669,11 +668,8 @@ class MainActivity : AppCompatActivity() {
                     0 -> pager.currentItem = 0
                     1 -> pager.currentItem = 1
                     2 -> showSettings()
-                    3 -> startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
-                    4 -> startActivity(Intent(this, MediaShareActivity::class.java))
-                    5 -> startActivity(Intent(this, DiagActivity::class.java))
-                    6 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    7 -> confirmExit()
+                    3 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    4 -> confirmExit()
                 }
             }
             .show()
@@ -1169,7 +1165,16 @@ class MainActivity : AppCompatActivity() {
             val num = TextView(ctx).apply {
                 setTextColor(Color.parseColor("#FFB74D")); textSize = 14f; gravity = Gravity.CENTER
             }
-            val name = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 16f }
+            // اسم القناة في سطر واحد دايماً: يصغّر شوية وبعدين يتقصّر بنقط، وارتفاع الصف ثابت
+            val name = TextView(ctx).apply {
+                setTextColor(Color.WHITE)
+                textSize = 16f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                androidx.core.widget.TextViewCompat.setAutoSizeTextTypeUniformWithConfiguration(
+                    this, 11, 16, 1, android.util.TypedValue.COMPLEX_UNIT_SP
+                )
+            }
             val rate = TextView(ctx).apply { textSize = 12f }
             row.addView(num, LinearLayout.LayoutParams(dp(36), WRAP))
             row.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f))
