@@ -530,7 +530,7 @@ class MainActivity : AppCompatActivity() {
             visibility = View.GONE
             addView(overlayList, LinearLayout.LayoutParams(MATCH, 0, 1f))
         }
-        videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, MATCH))
+        videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, MATCH).apply { topMargin = dp(52) })
 
         fun qbtn(t: String, a: () -> Unit): TextView = TextView(this).apply {
             text = t; textSize = 17f; setTextColor(Color.WHITE)
@@ -549,7 +549,11 @@ class MainActivity : AppCompatActivity() {
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
             override fun onRadioKey() { askRadio() }
             override fun streaming(): Boolean = started && !stopped
-            override fun onListKind(kind: Int) { listKind = kind; refreshList() }
+            override fun onListKind(kind: Int) {
+                if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
+                listKind = kind
+                refreshList()
+            }
         })
         remotePage.attachList(remoteAdapter)
 
@@ -1274,6 +1278,8 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
                     store.channels = store.channels.filter { !it.radio } + radio
+                    listKind = 1
+                    if (::listOverlay.isInitialized) listOverlay.visibility = View.VISIBLE
                     refreshList()
                     toast("تم جلب ${list.size} قناة راديو — $backNote")
                     remotePage.refreshNow()
@@ -1371,6 +1377,7 @@ class MainActivity : AppCompatActivity() {
 
     /** يفتح قائمة القنوات أو المحطات فوق الفيديو، وضغطة تانية تقفلها. */
     private fun toggleList(kind: Int) {
+        if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
         if (listOverlay.visibility == View.VISIBLE && listKind == kind) {
             listOverlay.visibility = View.GONE
             return
