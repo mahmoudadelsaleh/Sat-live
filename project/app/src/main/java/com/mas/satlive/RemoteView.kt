@@ -403,7 +403,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             setLogo("")
             return
         }
-        val name = cur.name.trim().replace(Regex("\\s+"), " ")
+        val name = cleanChannelName(cur.name)
         currentName = name
         tvName.text = name
         setLogo(name)

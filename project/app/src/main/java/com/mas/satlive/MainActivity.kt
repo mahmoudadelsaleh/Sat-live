@@ -56,6 +56,15 @@ import kotlin.concurrent.thread
 
 // ───────────────────────── البيانات والإعدادات ─────────────────────────
 
+/**
+ * أسماء القنوات بتيجي من الرسيفر وفيها كشيدة (U+0640) في أول الاسم وآخره،
+ * وهي اللي بتخلي الاسم ما يدخلش في سطر واحد. بنشيلها من الطرفين مع أي فراغ زايد.
+ */
+fun cleanChannelName(s: String): String {
+    val t = s.trim().trim { it == '\u0640' || it == ' ' || it == '\u00A0' || it == '\t' }
+    return t.replace(Regex("\\s+"), " ").trim { it == '\u0640' || it == ' ' }
+}
+
 fun brandSpannable(): CharSequence {
     val s = android.text.SpannableString("SatLiveMas")
     s.setSpan(android.text.style.ForegroundColorSpan(Color.WHITE), 0, 3, 0)
@@ -1035,7 +1044,12 @@ class MainActivity : AppCompatActivity() {
                             .show()
                     }
                 } else {
-                    store.channels = list.map { Channel(if (store.useIds && it.id >= 0) it.id else it.pos, it.name, it.id, it.handle, it.tp) }
+                    store.channels = list.map {
+                        Channel(
+                            if (store.useIds && it.id >= 0) it.id else it.pos,
+                            cleanChannelName(it.name), it.id, it.handle, it.tp
+                        )
+                    }
                     store.imported = true
                     rates.clear()
                     store.saveRates(rates)
@@ -1188,7 +1202,7 @@ class MainActivity : AppCompatActivity() {
             val c = data[pos]
             h.num.text = if (c.idx == 0) "●" else c.idx.toString()
             val sameTp = tvTp >= 0 && c.tp == tvTp && c.idx != 0
-            h.name.text = (if (sameTp) "● " else "") + c.name
+            h.name.text = (if (sameTp) "● " else "") + cleanChannelName(c.name)
             h.name.setTextColor(if (sameTp) Color.parseColor("#A5D6A7") else Color.WHITE)
             val r = rt[c.idx]
             if (r == null) {
