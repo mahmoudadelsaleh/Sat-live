@@ -101,6 +101,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private val RED = hex("#EF5350")
     private val AMBER = hex("#FFC107")
 
+    /** بعد انتهاء الاشتراك الريموت بيقبل الصوت وتغيير القناة بس، وكل حاجة تانية بتتقفل. */
+    private val licenceFreeKeys = setOf("volumn_up", "volumn_down", "channel_up", "channel_down")
+
     private val chKeys = setOf(
         "channel_up", "channel_down", "up", "down", "enter", "recall", "tv_radio", "fav", "pageup", "pagedown",
         "source", "sat", "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine"
@@ -460,7 +463,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     }
 
     private fun send(name: String) {
-        if (host.licenceBlocked()) { host.licenceNotice(); return }
+        if (host.licenceBlocked() && name !in licenceFreeKeys) { host.licenceNotice(); return }
         if (name == "tv_radio") { host.onRadioKey(); return }
         status("● $name", ORANGE)
         setLamp(GREEN)
