@@ -110,11 +110,35 @@ class ReceiverApi(private val store: Store) {
         val r = call("GET", "/json/channel/current")
         return try {
             val o = org.json.JSONObject(r.body).optJSONObject("channel_current") ?: return null
-            CurChannel(o.optInt("channel_id", -1), o.optString("channel_name", ""), o.optInt("tp", -1))
+            CurChannel(o.optInt("channel_id", -1), o.optString("channel_name", ""), o.optInt("tp", -1), o.optInt("service", -1))
         } catch (e: Exception) { null }
     }
 
     private fun norm(x: String) = x.lowercase().replace(Regex("\\s+"), " ").trim()
+
+    /**
+     * يبدّل وضع الرسيفر (1 تلفزيون، 2 راديو) بضغطة tv_radio واحدة،
+     * ويرجع أول ما /json/channel/current يأكد الوضع الجديد — مش انتظار ثابت أعمى.
+     * لو الرسيفر مش بيقول وضعه (service=-1) بيرجع false بعد ضغطة واحدة،
+     * والنداء اللي بيجلب الراديو بيضغط tv_radio تاني عشان يرجع الوضع زي ما كان.
+     */
+    fun switchMode(want: Int, dbg: StringBuilder? = null): Boolean {
+        if (want != 1 && want != 2) return false
+        val svc = currentChannel()?.service ?: -1
+        if (svc == want) return true
+        key("tv_radio")
+        val end = System.currentTimeMillis() + 3000
+        while (System.currentTimeMillis() < end) {
+            try { Thread.sleep(250) } catch (e: Exception) { }
+            val c = currentChannel()
+            if (c != null && c.service == want) {
+                dbg?.append("الوضع بقى ${if (want == 2) "راديو" else "تلفزيون"}\n")
+                return true
+            }
+        }
+        dbg?.append("ما اتأكدتش إن الوضع بقى $want (service=${currentChannel()?.service})\n")
+        return false
+    }
 
     private fun same(cur: CurChannel, ch: Channel) =
         (ch.id >= 0 && cur.id == ch.id) || norm(cur.name) == norm(ch.name)
@@ -267,4 +291,4 @@ class ReceiverApi(private val store: Store) {
 data class ApiChannel(val pos: Int, val id: Int, val name: String, val handle: Int, val tp: Int)
 
 data class SwitchResult(val ok: Boolean, val log: String)
-data class CurChannel(val id: Int, val name: String, val tp: Int)
+data class CurChannel(val id: Int, val name: String, val tp: Int, val service: Int = -1)

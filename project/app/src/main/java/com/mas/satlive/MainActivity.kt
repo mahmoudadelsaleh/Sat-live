@@ -74,7 +74,10 @@ fun brandSpannable(): CharSequence {
     return s
 }
 
-data class Channel(val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1)
+data class Channel(
+    val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1,
+    val radio: Boolean = false
+)
 data class Rate(val kbps: Int, val gapMs: Int)
 
 class Store(ctx: Context) {
@@ -136,6 +139,11 @@ class Store(ctx: Context) {
         get() = p.getBoolean("imported", false)
         set(v) { p.edit().putBoolean("imported", v).apply() }
 
+    /** وضع الرسيفر كما نعرفه: 0 تلفزيون (الافتراضي)، 1 راديو. */
+    var rxMode: Int
+        get() = i("rxmode", 0)
+        set(v) { pi("rxmode", v) }
+
     fun tpInfo(tp: Int): TpInfo? {
         for (ln in s("tpinfo", "").lines()) {
             val a = ln.split("|")
@@ -168,7 +176,8 @@ class Store(ctx: Context) {
                         idx, a[1],
                         a.getOrNull(2)?.toIntOrNull() ?: -1,
                         a.getOrNull(3)?.toIntOrNull() ?: -1,
-                        a.getOrNull(4)?.toIntOrNull() ?: -1
+                        a.getOrNull(4)?.toIntOrNull() ?: -1,
+                        a.getOrNull(5) == "1"
                     )
                 }
             }
@@ -176,7 +185,7 @@ class Store(ctx: Context) {
         }
         set(v) {
             ps("channels", v.joinToString("\n") {
-                "${it.idx}|${it.name.replace('\n', ' ').replace('|', '/')}|${it.id}|${it.handle}|${it.tp}"
+                "${it.idx}|${it.name.replace('\n', ' ').replace('|', '/')}|${it.id}|${it.handle}|${it.tp}|${if (it.radio) 1 else 0}"
             })
         }
 
@@ -487,6 +496,7 @@ class MainActivity : AppCompatActivity() {
             override fun requestLogo(name: String) { logoTarget = name; pickLogo.launch(arrayOf("image/*")) }
             override fun remoteVisible(): Boolean = started
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
+            override fun onRadioKey() { askRadio() }
         })
 
         tabs = LinearLayout(this).apply {
@@ -738,7 +748,11 @@ class MainActivity : AppCompatActivity() {
             if (store.syncReceiver) {
                 val token = ++switchToken
                 rxExec.execute {
-                    val ok = ReceiverApi.shared(this).sendChannelNumber(ch.idx, store.okAfterDigits) { token != switchToken }
+                    val api = ReceiverApi.shared(this)
+                    // وضع الرسيفر لازم يطابق نوع القناة، وإلا الأرقام تروح لقائمة تانية
+                    val want = if (ch.radio) 1 else 0
+                    if (store.rxMode != want && api.switchMode(if (ch.radio) 2 else 1)) store.rxMode = want
+                    val ok = api.sendChannelNumber(ch.idx, store.okAfterDigits) { token != switchToken }
                     if (ok && ch.tp >= 0) runOnUiThread { tvTp = ch.tp; refreshList() }
                     if (ok) { try { Thread.sleep(2500) } catch (e: Exception) { }; runOnUiThread { remotePage.refreshNow() } }
                 }
@@ -791,7 +805,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun step(d: Int) {
-        val chs = store.channels.filter { !(store.hideHeavy && store.isHeavy(it.idx, rates)) }
+        // التنقل بين قنوات نفس النوع بس: ما نقلبش وضع الرسيفر بالسهم
+        val sameKind = current?.radio ?: false
+        val chs = store.channels.filter { !(store.hideHeavy && store.isHeavy(it.idx, rates)) && it.radio == sameKind }
             .ifEmpty { store.channels }
         val i = chs.indexOfFirst { it.idx == current?.idx }
         val n = if (i < 0) 0 else (i + d + chs.size) % chs.size
@@ -931,6 +947,7 @@ class MainActivity : AppCompatActivity() {
         } else {
             val changed = tvTp != cur.tp
             tvTp = cur.tp
+            if (cur.service == 2) store.rxMode = 1 else if (cur.service == 1) store.rxMode = 0
             tvName = cur.name.trim().replace(Regex("\\s+"), " ")
             if (changed) refreshList()
         }
@@ -1101,7 +1118,7 @@ class MainActivity : AppCompatActivity() {
                             if (store.useIds && it.id >= 0) it.id else it.pos,
                             cleanChannelName(it.name), it.id, it.handle, it.tp
                         )
-                    }
+                    } + store.channels.filter { it.radio }
                     store.imported = true
                     rates.clear()
                     store.saveRates(rates)
@@ -1111,6 +1128,67 @@ class MainActivity : AppCompatActivity() {
                     toast("تم جلب ${list.size} قناة")
                     remotePage.refreshNow()
                     if (started && !scanning) current?.let { play(it) }
+                }
+            }
+        }
+    }
+
+    /** زر 📻 (TV/RADIO): تبديل وضع واحد، جلب، رجوع — بس عند الضغط، مش عند كل تشغيل. */
+    private fun askRadio() {
+        AlertDialog.Builder(this)
+            .setTitle("قنوات الراديو")
+            .setMessage(
+                "هجيب قنوات الراديو من الرسيفر: هيتحوّل لوضع الراديو ثانية، أقرأ القنوات، وأرجّعه زي ما كان.\n\n" +
+                    "ده مش بيغيّر ولا بيمسح أي قناة عندك."
+            )
+            .setPositiveButton("أكمل") { _, _ -> importRadio() }
+            .setNegativeButton("إلغاء", null)
+            .show()
+    }
+
+    private fun importRadio() {
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("قراءة قنوات الراديو")
+            .setMessage("جارٍ التبديل لوضع الراديو…")
+            .setCancelable(false)
+            .create().also { it.show() }
+        thread {
+            val api = ReceiverApi.shared(this)
+            val dbg = StringBuilder()
+            var list: List<ApiChannel> = emptyList()
+            var back = false
+            try {
+                api.switchMode(2, dbg)
+                list = api.fetchChannels({ n ->
+                    if (dlg.isShowing) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة راديو…") }
+                }, dbg)
+                back = api.switchMode(1, dbg)
+            } catch (e: Exception) {
+                dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
+            }
+            runOnUiThread {
+                if (dlg.isShowing) dlg.dismiss()
+                if (back) store.rxMode = 0
+                val backNote = if (back) "الرسيفر رجع لوضع التلفزيون." else "ما اتأكدتش إن الرسيفر رجع للتلفزيون — بص على شاشته واضغط TV/RADIO لو لزم."
+                if (list.isEmpty()) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("raw", dbg.toString()))
+                    AlertDialog.Builder(this)
+                        .setTitle("تعذّرت قراءة قنوات الراديو")
+                        .setMessage(backNote + "\nتم نسخ رد الرسيفر، الصقه في المحادثة.\n\n" + dbg.toString().take(500))
+                        .setPositiveButton("حسناً", null)
+                        .show()
+                } else {
+                    val radio = list.map {
+                        Channel(
+                            if (store.useIds && it.id >= 0) it.id else it.pos,
+                            cleanChannelName(it.name), it.id, it.handle, it.tp, true
+                        )
+                    }
+                    store.channels = store.channels.filter { !it.radio } + radio
+                    refreshList()
+                    toast("تم جلب ${list.size} قناة راديو — $backNote")
+                    remotePage.refreshNow()
                 }
             }
         }
@@ -1254,9 +1332,9 @@ class MainActivity : AppCompatActivity() {
             val c = data[pos]
             h.num.text = if (c.idx == 0) "●" else c.idx.toString()
             val sameTp = tvTp >= 0 && c.tp == tvTp && c.idx != 0
-            h.name.text = (if (sameTp) "● " else "") + cleanChannelName(c.name)
+            h.name.text = (if (sameTp) "● " else "") + (if (c.radio) "📻 " else "") + cleanChannelName(c.name)
             h.name.setTextColor(if (sameTp) Color.parseColor("#A5D6A7") else Color.WHITE)
-            val r = rt[c.idx]
+            val r = if (c.radio) null else rt[c.idx]
             if (r == null) {
                 h.rate.text = ""
             } else if (r.kbps < 0) {

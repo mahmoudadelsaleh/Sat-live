@@ -60,6 +60,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun requestLogo(name: String)
         fun remoteVisible(): Boolean
         fun onCurrent(cur: CurChannel?)
+        /** زر TV/RADIO في الريموت: مش بيتبعت للرسيفر مباشرة، التطبيق بيسأل ويجلب قنوات الراديو. */
+        fun onRadioKey()
     }
 
     private val store = Store(act.applicationContext)
@@ -486,6 +488,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     }
 
     private fun send(name: String) {
+        if (name == "tv_radio") { host.onRadioKey(); return }
         status("● $name", ORANGE)
         exec.execute {
             val r = api.key(name)
