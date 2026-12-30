@@ -317,7 +317,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnNextOv: TextView
     private lateinit var adapter: ChannelAdapter
     private lateinit var remoteAdapter: ChannelAdapter
-    private lateinit var stripAdapter: StripAdapter
+    private lateinit var stripRow: LinearLayout
     private val hideStripR = Runnable { if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE }
     private lateinit var listOverlay: LinearLayout
     private var listKind = 0
@@ -584,18 +584,15 @@ class MainActivity : AppCompatActivity() {
         // شريط القنوات على مشغل الفيديو: صف واحد على الحافة العريضة، بيختفي لوحده
         adapter = ChannelAdapter()
         remoteAdapter = ChannelAdapter()
-        stripAdapter = StripAdapter()
-        val strip = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity, LinearLayoutManager.HORIZONTAL, false)
-            adapter = stripAdapter
-            setBackgroundColor(Color.TRANSPARENT)
+        stripRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
         }
         listOverlay = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Color.parseColor("#7A000000"))
+            setBackgroundColor(Color.TRANSPARENT)
             visibility = View.GONE
-            addView(strip, LinearLayout.LayoutParams(MATCH, WRAP))
+            addView(stripRow, LinearLayout.LayoutParams(MATCH, WRAP))
         }
         videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
@@ -810,7 +807,7 @@ class MainActivity : AppCompatActivity() {
         val it = items()
         adapter.submit(it, rates, store.thresholdKbps, current?.idx ?: -1)
         if (::remoteAdapter.isInitialized) remoteAdapter.submit(it, rates, store.thresholdKbps, current?.idx ?: -1)
-        if (::stripAdapter.isInitialized) stripAdapter.submit(it, current?.idx ?: -1)
+        if (::stripRow.isInitialized) refreshStrip(it)
     }
 
     private fun copyText(t: String) {
@@ -2000,6 +1997,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     // ───── شريط القنوات على المشغّل ─────
+
+    /** شريط مفرود: أيقونات صغيرة على الحافة كلها مرة واحدة، شفاف، وبيتلم بضغطة أو بعد ثانيتين. */
+    private fun refreshStrip(list: List<Channel>) {
+        stripRow.removeAllViews()
+        val max = 12
+        val shown = list.take(max)
+        for (c in shown) {
+            val cell = TextView(this).apply {
+                text = if (c.idx == 0) "●" else if (c.radio) "📻" else c.idx.toString()
+                textSize = 11f
+                setTextColor(if (c.idx == current?.idx) Color.parseColor("#FF9800") else Color.WHITE)
+                gravity = Gravity.CENTER
+                maxLines = 1
+                background = UiKit.grad(
+                    this@MainActivity, Color.parseColor("#55000000"), Color.parseColor("#33000000"),
+                    Color.parseColor("#66FFFFFF"), true, 0
+                )
+                setOnClickListener { Clicks.tick(this@MainActivity); hideList(); play(c, true) }
+            }
+            stripRow.addView(cell, LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        }
+        if (list.size > max) {
+            stripRow.addView(TextView(this).apply {
+                text = "+${list.size - max}"
+                textSize = 10f; setTextColor(Color.parseColor("#CFD0DA")); gravity = Gravity.CENTER
+            }, LinearLayout.LayoutParams(0, dp(28), 0.8f))
+        }
+    }
 
     /** صف واحد أفقي: كل قناة شريحة صغيرة برقمها واسمها، وتنضغط تشغّل. */
     inner class StripAdapter : RecyclerView.Adapter<StripAdapter.VH>() {

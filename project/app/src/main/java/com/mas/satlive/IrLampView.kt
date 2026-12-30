@@ -31,7 +31,7 @@ class IrLampView(ctx: Context) : View(ctx) {
 
     override fun onDraw(canvas: Canvas) {
         val cx = width / 2f
-        val r = min(width, height * 1.4f) * 0.16f
+        val r = minOf(width.toFloat(), height * 1.4f) * 0.16f
         val cy = height * 0.70f
 
         // الأشعة: تلات أقواس فوق النقطة
