@@ -638,6 +638,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(c: Configuration) {
         super.onConfigurationChanged(c)
+        if (isInPictureInPictureMode) return
         if (currentPage == 1 && store.orientMode == 0) {
             if (c.orientation == Configuration.ORIENTATION_LANDSCAPE) enterVideoFullscreen(false)
             else if (fullscreen) exitVideoFullscreen()
@@ -1015,7 +1016,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyOrientationForPage() {
-        if (fullscreen) return
+        if (fullscreen || isInPictureInPictureMode) return
         if (currentPage == 0) {
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             return
