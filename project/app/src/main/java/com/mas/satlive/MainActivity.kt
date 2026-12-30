@@ -138,8 +138,17 @@ class Store(ctx: Context) {
     var volEst: Int
         get() = i("volest", 16)
         set(v) { pi("volest", v) }
+    /** حجم نافذة الفيديو: 0 أصغر مقاس، 1 كبير، 2 أفقي ملء الشاشة، 3 رأسي. */
+    var videoStage: Int
+        get() = i("vstage", 0).coerceIn(0, 3)
+        set(v) {
+            val x = v.coerceIn(0, 3)
+            pi("vstage", x)
+            pi("orient", when (x) { 2 -> 1; 3 -> 2; else -> 0 })
+        }
+
     var orientMode: Int
-        get() = i("orient", 1)
+        get() = i("orient", 0)
         set(v) { pi("orient", v) }
     var imported: Boolean
         get() = p.getBoolean("imported", false)
@@ -422,7 +431,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#99000000"))
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
-        videoBox.addView(nowPlaying, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
+        // اسم القناة بقى في الهيدر، مش فوق الصورة
         val btnFull = TextView(this).apply {
             text = "⛶"; textSize = 26f; setTextColor(Color.WHITE)
             setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -434,10 +443,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { Clicks.tick(this@MainActivity); showControls() }
         }
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        topRight.addView(btnCtl)
-        topRight.addView(btnFull)
-        topRightView = topRight
-        videoBox.addView(topRight, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
+        topRightView = null
         btnPrevOv = TextView(this).apply {
             text = "‹"; textSize = 48f; setTextColor(Color.WHITE); visibility = View.GONE
             setPadding(dp(16), 0, dp(16), 0); setOnClickListener { step(-1) }
@@ -471,10 +477,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { Clicks.tick(this@MainActivity); pager.currentItem = 2 }
         }
         header.addView(gateNotice)
+        header.addView(hbtn("⛶", 22f, Color.WHITE) { cycleVideoStage() })
         header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
         header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
-        root.addView(videoBox, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        root.addView(videoBox, LinearLayout.LayoutParams(MATCH, if (store.videoStage == 1) 0 else dp(200), if (store.videoStage == 1) 1f else 0f))
 
         // لوحة التحكم
         panel = LinearLayout(this).apply {
@@ -579,8 +586,8 @@ class MainActivity : AppCompatActivity() {
         quickBar.addView(qbtn("📺") { toggleList(0) })
         quickBar.addView(qbtn("📻") { toggleList(1) })
         quickBar.addView(qbtn("⧉") { enterPip() })
-        quickBarView = quickBar
-        videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+        // مفيش أي زر فوق الصورة — الأزرار في الهيدر والقائمة
+        quickBarView = null
 
         // شريحة القفل: بتظهر بس لما الفيديو يكون مقفول
         lockChip = TextView(this).apply {
@@ -866,18 +873,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات", "صورة الزر العائم", "عن البرنامج والمطوّر", "خروج"
+            "التحكم في الفيديو", "الريموت", "المشاهدة", "الإعدادات", "صورة الزر العائم",
+            "عن البرنامج والمطوّر", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
             .setItems(labels) { _, which ->
                 when (which) {
-                    0 -> pager.currentItem = 0
-                    1 -> pager.currentItem = 1
-                    2 -> showSettings()
-                    3 -> pickFloatPhoto.launch(arrayOf("image/*"))
-                    4 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    5 -> confirmExit()
+                    0 -> showControls()
+                    1 -> pager.currentItem = 0
+                    2 -> pager.currentItem = 1
+                    3 -> showSettings()
+                    4 -> pickFloatPhoto.launch(arrayOf("image/*"))
+                    5 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    6 -> confirmExit()
                 }
             }
             .show()
@@ -1066,7 +1075,8 @@ class MainActivity : AppCompatActivity() {
         ov?.removeView(videoBox)
         (ov?.parent as? ViewGroup)?.removeView(ov)
         overlay = null
-        videoHome?.addView(videoBox, videoIndex.coerceAtLeast(0), LinearLayout.LayoutParams(MATCH, 0, 1f))
+        videoHome?.addView(videoBox, videoIndex.coerceAtLeast(0),
+            LinearLayout.LayoutParams(MATCH, if (store.videoStage == 1) 0 else dp(200), if (store.videoStage == 1) 1f else 0f))
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
         pager.isUserInputEnabled = true
@@ -1112,7 +1122,39 @@ class MainActivity : AppCompatActivity() {
         scheduleBufferRestart()
     }
 
+    /** حجم الفيديو: أصغر ← كبير ← أفقي ملء الشاشة ← رأسي. */
+    private fun cycleVideoStage() {
+        store.videoStage = (store.videoStage + 1) % 4
+        applyVideoStage()
+    }
+
+    private fun applyVideoStage() {
+        val st = store.videoStage
+        if (fullscreen && st < 2) exitVideoFullscreen()
+        applyVideoSize()
+        applyOrientationForPage()
+        toast(
+            when (st) {
+                0 -> "حجم الفيديو: أصغر مقاس"
+                1 -> "حجم الفيديو: كبير"
+                2 -> "الفيديو: أفقي بكامل الشاشة"
+                else -> "الفيديو: رأسي أعلى الشاشة"
+            }
+        )
+    }
+
+    private fun applyVideoSize() {
+        if (fullscreen) return
+        val lp = videoBox.layoutParams as? LinearLayout.LayoutParams ?: return
+        if (store.videoStage == 1) { lp.height = 0; lp.weight = 1f } else { lp.height = dp(200); lp.weight = 0f }
+        videoBox.layoutParams = lp
+    }
+
     private fun cycleOrient() {
+        cycleVideoStage()
+    }
+
+    private fun cycleOrientLegacy() {
         store.orientMode = (store.orientMode + 1) % 3
         updateToggleLabels()
         applyOrientationForPage()
@@ -1131,8 +1173,8 @@ class MainActivity : AppCompatActivity() {
         }
         when (store.orientMode) {
             1 -> enterVideoFullscreen(true)
-            2 -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            2 -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
+            else -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
     }
 
@@ -1680,7 +1722,7 @@ class MainActivity : AppCompatActivity() {
         row(
             b("صوت −") { vol(AudioManager.ADJUST_LOWER) },
             b("صوت +") { vol(AudioManager.ADJUST_RAISE) },
-            b("حجم الشاشة") { cycleOrient() }
+            b("حجم الشاشة") { cycleVideoStage() }
         )
         delayBtn = b("تأخير البث: ${store.delaySec} ث") {
             bumpBuffer()
@@ -1695,6 +1737,7 @@ class MainActivity : AppCompatActivity() {
         )
         row(
             b("🔄 تحديث القنوات") { importFromReceiver() },
+            b("⧉ صورة في صورة") { enterPip() },
             b("◱ زر عائم") { startFloating() }
         )
         row(
