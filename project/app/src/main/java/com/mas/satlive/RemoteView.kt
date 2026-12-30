@@ -73,6 +73,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun licenceBlocked(): Boolean
         /** إشعار هادي باللي ناقص. */
         fun licenceNotice()
+        /** رسالة قصيرة «غير مشترك» على أزرار الريموت المقفولة. */
+        fun licenceToast()
     }
 
     private val store = Store(act.applicationContext)
@@ -102,7 +104,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private val AMBER = hex("#FFC107")
 
     /** بعد انتهاء الاشتراك الريموت بيقبل الصوت وتغيير القناة بس، وكل حاجة تانية بتتقفل. */
-    private val licenceFreeKeys = setOf("volumn_up", "volumn_down", "channel_up", "channel_down")
+    private val licenceFreeKeys = setOf("volumn_up", "volumn_down", "channel_up", "channel_down", "tv_radio")
 
     private val chKeys = setOf(
         "channel_up", "channel_down", "up", "down", "enter", "recall", "tv_radio", "fav", "pageup", "pagedown",
@@ -463,8 +465,16 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     }
 
     private fun send(name: String) {
-        if (host.licenceBlocked() && name !in licenceFreeKeys) { host.licenceNotice(); return }
-        if (name == "tv_radio") { host.onRadioKey(); return }
+        val locked = host.licenceBlocked()
+        if (locked && name !in licenceFreeKeys) {
+            // مشتركش: الرسالة بس، والزر ما بيعملش حاجة
+            status("غير مشترك", RED)
+            setLamp(RED)
+            host.licenceToast()
+            return
+        }
+        // وقت الترخيص المقفول، TV/RADIO بيتبعت للرسيفر زي الريموت الأصلي — من غير جلب محطات
+        if (name == "tv_radio" && !locked) { host.onRadioKey(); return }
         status("● $name", ORANGE)
         setLamp(GREEN)
         exec.execute {

@@ -652,6 +652,7 @@ class MainActivity : AppCompatActivity() {
             override fun onChannelKey() { if (currentPage == 0) startLivePreview() }
             override fun licenceBlocked(): Boolean = licGate?.remoteBlocked == true
             override fun licenceNotice() { showGateNotice() }
+            override fun licenceToast() { toast("غير مشترك — فعّل من صفحة التفعيل") }
             override fun onListKind(kind: Int) {
                 if (licGate?.watchBlocked == true) { showGateNotice(); return }
                 if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
@@ -1279,6 +1280,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun importFromReceiver(silent: Boolean = false) {
+        if (!silent && licGate?.watchBlocked == true) { showGateNotice(); return }
         val dlg: AlertDialog? = if (silent) null else AlertDialog.Builder(this)
             .setTitle("قراءة القنوات من الرسيفر")
             .setMessage("جارٍ الاتصال…")
