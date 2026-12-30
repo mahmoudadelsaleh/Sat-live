@@ -77,6 +77,10 @@ class CaptureService : Service() {
     private var vTrack = -1
     private var aTrack = -1
     private var muxStarted = false
+    private var samples = 0L
+    @Volatile private var audioDead = false
+    @Volatile private var finished = false
+    @Volatile private var shotDone = false
     private var videoFile: File? = null
     @Volatile private var stopping = false
 
@@ -100,8 +104,15 @@ class CaptureService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_STOP
-        startAsForeground(action)
+        // الإيقاف بيتنفذ قبل أي إشعار: لو الفورجراوند اتطلب من غير بروجيكشن شغال، أندرويد ١٤ بيرفضه
         if (action == ACTION_STOP) { stopEverything(true); return START_NOT_STICKY }
+        if (recordingVideo || recordingAudio) {
+            listener?.invoke("fail:فيه تسجيل شغال — أوقفه الأول")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        finished = false
+        startAsForeground(action)
         val code = intent?.getIntExtra(EXTRA_CODE, 0) ?: 0
         val data = intent?.getParcelableExtra<Intent>(EXTRA_DATA)
         if (code == 0 || data == null) { finish("لم يصل إذن التسجيل"); return START_NOT_STICKY }
@@ -229,8 +240,17 @@ class CaptureService : Service() {
         val ac = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         ac.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         ac.start()
+        val rec = openAudioRecord()
+        if (rec == null) {
+            // من غير صوت برضه بنسجل الصورة، أحسن من ملف فاضي
+            audioDead = true
+            aCodec = null
+            try { ac.stop() } catch (e: Exception) { }
+            try { ac.release() } catch (e: Exception) { }
+            return
+        }
         aCodec = ac
-        record = openAudioRecord()
+        record = rec
     }
 
     /** صوت القناة نفسه على أندرويد ١٠+، والمايك قبله. */
@@ -278,7 +298,7 @@ class CaptureService : Service() {
                         if (muxStarted && vTrack >= 0) {
                             buf.position(bufInfo.offset)
                             buf.limit(bufInfo.offset + bufInfo.size)
-                            try { muxer?.writeSampleData(vTrack, buf, bufInfo) } catch (e: Exception) { }
+                            try { muxer?.writeSampleData(vTrack, buf, bufInfo); samples++ } catch (e: Exception) { }
                         }
                     }
                     codec.releaseOutputBuffer(idx, false)
@@ -331,7 +351,8 @@ class CaptureService : Service() {
 
     private fun tryStartMuxer() {
         if (muxStarted) return
-        if (vTrack < 0 || aTrack < 0) return
+        if (vTrack < 0) return
+        if (aTrack < 0 && !audioDead) return   // مستنيين مسار الصوت، إلا لو اتقرر إن مفيش صوت
         try {
             muxer?.start()
             muxStarted = true
@@ -390,6 +411,7 @@ class CaptureService : Service() {
             } catch (e: Exception) {
                 listener?.invoke("shot-fail")
             } finally {
+                shotDone = true
                 try { img.close() } catch (e: Exception) { }
                 handler?.post { stopEverything(false) }
             }
@@ -398,6 +420,11 @@ class CaptureService : Service() {
             "SatLiveShot", w, h, m[2],
             DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, r.surface, null, handler
         )
+        if (display == null) { listener?.invoke("shot-fail"); stopEverything(false); return }
+        // لو مفيش صورة وصلت في ٤ ثواني، منسيبش الخدمة معلّقة
+        handler?.postDelayed({
+            if (!shotDone) { listener?.invoke("shot-fail"); stopEverything(false) }
+        }, 4000)
     }
 
     private fun saveShot(bmp: Bitmap) {
@@ -445,7 +472,11 @@ class CaptureService : Service() {
     // ───── الإنهاء ─────
 
     private fun stopEverything(notify: Boolean) {
+        if (finished) return
+        finished = true
         stopping = true
+        try { vCodec?.signalEndOfInputStream() } catch (e: Exception) { }
+        try { Thread.sleep(150) } catch (e: Exception) { }
         try { vCodec?.stop() } catch (e: Exception) { }
         try { vCodec?.release() } catch (e: Exception) { }
         vCodec = null
@@ -478,17 +509,26 @@ class CaptureService : Service() {
             wavOut = null
             val f = wavFile
             if (f != null && f.exists()) {
-                val where = publish(f, 2, "audio/wav")
-                listener?.invoke("rec-saved:$where")
+                if (wavBytes > 0) {
+                    val where = publish(f, 2, "audio/wav")
+                    listener?.invoke("rec-saved:$where")
+                } else {
+                    f.delete()
+                    listener?.invoke("fail:تسجيل الصوت طلع فاضي — جرّب تاني")
+                }
             }
             wavFile = null
         }
 
         val vf = videoFile
         if (vf != null && vf.exists()) {
-            if (muxStarted) { /* اتحفظ خلاص */ }
-            val where = publish(vf, 1, "video/mp4")
-            listener?.invoke("rec-saved:$where")
+            if (muxStarted && samples > 0) {
+                val where = publish(vf, 1, "video/mp4")
+                listener?.invoke("rec-saved:$where")
+            } else {
+                vf.delete()
+                listener?.invoke("fail:التسجيل طلع فاضي — جرّب تاني")
+            }
             videoFile = null
         }
 
