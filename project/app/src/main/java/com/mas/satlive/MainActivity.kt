@@ -324,6 +324,8 @@ class MainActivity : AppCompatActivity() {
     private var floatingMode = false
     private var liveNum = -1
     private var previewActive = false
+    @Volatile private var tvFetching = false
+    @Volatile private var radioFetching = false
     private var liveName = ""
     private lateinit var btnTp: TextView
     private lateinit var btnMode: TextView
@@ -1389,6 +1391,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun importFromReceiver(silent: Boolean = false) {
         if (!silent && licGate?.watchBlocked == true) { showGateNotice(); return }
+        if (tvFetching) return          // مفيش تنزيل مكرر: طلب واحد بس في المرة
+        tvFetching = true
         val dlg: AlertDialog? = if (silent) null else AlertDialog.Builder(this)
             .setTitle("قراءة القنوات من الرسيفر")
             .setMessage("جارٍ الاتصال…")
@@ -1403,6 +1407,7 @@ class MainActivity : AppCompatActivity() {
                 dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
                 emptyList()
             }
+            tvFetching = false
             runOnUiThread {
                 if (dlg != null && dlg.isShowing) dlg.dismiss()
                 if (list.isEmpty()) {
@@ -1433,6 +1438,8 @@ class MainActivity : AppCompatActivity() {
                     toast("تم جلب ${list.size} قناة")
                     remotePage.refreshNow()
                     if (started && !scanning) current?.let { play(it) }
+                    // المحطات كمان بتنزل لوحدها مرة واحدة، لو مش موجودة
+                    if (store.channels.none { it.radio } && !radioFetching) importRadio(silent = true)
                 }
             }
         }
@@ -1452,8 +1459,10 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun importRadio() {
-        val dlg = AlertDialog.Builder(this)
+    private fun importRadio(silent: Boolean = false) {
+        if (radioFetching) return
+        radioFetching = true
+        val dlg = if (silent) null else AlertDialog.Builder(this)
             .setTitle("قراءة قنوات الراديو")
             .setMessage("جارٍ التبديل لوضع الراديو…")
             .setCancelable(false)
@@ -1469,19 +1478,21 @@ class MainActivity : AppCompatActivity() {
             try {
                 api.switchMode(2, dbg)
                 list = api.fetchChannels({ n ->
-                    if (dlg.isShowing) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة راديو…") }
+                    if (dlg != null && dlg.isShowing) runOnUiThread { dlg.setMessage("تمت قراءة $n قناة راديو…") }
                 }, dbg)
                 back = api.switchMode(target, dbg)
             } catch (e: Exception) {
                 dbg.append(e.javaClass.simpleName + ": " + (e.message ?: ""))
             }
+            radioFetching = false
             runOnUiThread {
-                if (dlg.isShowing) dlg.dismiss()
+                if (dlg != null && dlg.isShowing) dlg.dismiss()
                 if (back) store.rxMode = if (target == 2) 1 else 0
                 val backName = if (target == 2) "الراديو" else "التلفزيون"
                 val backNote = if (back) "الرسيفر رجع لوضع $backName."
                     else "ما اتأكدتش إن الرسيفر رجع لوضع $backName — بص على شاشته واضغط TV/RADIO لو لزم."
                 if (list.isEmpty()) {
+                    if (silent) return@runOnUiThread
                     val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                     cm.setPrimaryClip(ClipData.newPlainText("raw", dbg.toString()))
                     AlertDialog.Builder(this)

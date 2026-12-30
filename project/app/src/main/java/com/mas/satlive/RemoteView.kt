@@ -94,7 +94,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     /** نافذة البث المصغّرة اللي بتاخد سطح الفيديو وقت ما تاب الريموت ظاهر. */
     val preview: FrameLayout by lazy { FrameLayout(act).apply { setBackgroundColor(Color.BLACK) } }
     private var listAdapter: RecyclerView.Adapter<*>? = null
-    private var lamp: View? = null
+    private var lamp: IrLampView? = null
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -180,10 +180,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         root.addView(buildSide(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         // لمبة الريموت: خضراء وقت الإرسال، حمراء لما مفيش اتصال، صفراء استعداد
-        lamp = View(act).apply {
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(AMBER) }
-        }
-        addView(lamp, FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(4) })
+        lamp = IrLampView(act).apply { lampColor = AMBER }
+        addView(lamp, FrameLayout.LayoutParams(dp(64), dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(1) })
         mountList()
         applyCurrent(lastCur)
     }
@@ -233,6 +231,22 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         attach(this, name, true)
     }
 
+    private val colourKeys = listOf("red", "green", "yellow", "blue")
+    private val colourHex = listOf("#D93232", "#2FAE4B", "#E9C61E", "#2C70DA")
+    private var colourIdx = 0
+
+    private fun colourKey(): TextView = TextView(act).apply {
+        text = ""; gravity = Gravity.CENTER
+        background = keyBg(hex(colourHex[colourIdx]), 40)
+        isClickable = true
+        setOnClickListener {
+            performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            send(colourKeys[colourIdx])
+            colourIdx = (colourIdx + 1) % colourKeys.size
+            background = keyBg(hex(colourHex[colourIdx]), 40)
+        }
+    }
+
     private fun buildRemote(): View {
         val t = theme
         val body = LinearLayout(act).apply {
@@ -264,9 +278,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             key("MUTE", "mute", size = 9f) to 1f
         )
         // الألوان
-        eq(0.8f,
-            key("", "red", hex("#D93232")), key("", "green", hex("#2FAE4B")),
-            key("", "yellow", hex("#E9C61E")), key("", "blue", hex("#2C70DA")))
+        // زر ألوان واحد: كل ضغطة بلون من الألوان الأربعة اللي كانت موجودة
+        eq(0.8f, colourKey())
         eq(0.8f,
             key("◀◀", "rewind", size = 10f), key("▶▶", "fast_forward", size = 10f),
             key("|◀◀", "previous", size = 9f), key("▶▶|", "next", size = 9f))
@@ -413,8 +426,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     private fun setLamp(c: Int) {
         val l = lamp ?: return
-        (l.background as? GradientDrawable)?.setColor(c)
-        l.invalidate()
+        l.lampColor = c
+        l.beaming = (c == GREEN)
     }
 
     // ───── الإرسال ─────
