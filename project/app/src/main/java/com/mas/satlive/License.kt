@@ -59,8 +59,18 @@ object License {
     private const val EPOCH_MS = 1735689600000L   // 2025-01-01 UTC
     private const val DAY = 86_400_000L
     private const val TRIAL_MS = 7 * DAY
+
+    /**
+     * مفتاح البوابة — مكانه هنا وبس، وهو الحاجة الوحيدة اللي بتتغيّر:
+     *   true  = التطبيق كله (الريموت والمشاهدة) محتاج ترخيص ساري
+     *   false = المشاهدة بس هي اللي بتتقفل، والريموت يفضل شغال مجاناً
+     */
+    const val GATE_WHOLE_APP = true
     /** خطة كود التمديد: بيضيف أيام على المتبقي (تجربة أو اشتراك) من غير ما يلغيه. */
     private const val PLAN_EXTEND = 9
+
+    /** قرار البوابة: هل التطبيق كله مقفول، وهل المشاهدة بس مقفولة. */
+    class Gate(val blocked: Boolean, val watchingBlocked: Boolean, val state: State)
 
     class State(
         val active: Boolean,
@@ -173,6 +183,18 @@ object License {
         }
         val end = withExtension(ctx, trialStart(ctx, now) + TRIAL_MS)
         return if (now < end) State(true, "trial", true, end, "تجربة مجانية") else State(false, "expired", false, end, "انتهت التجربة المجانية")
+    }
+
+    /**
+     * يقرأ الترخيص ويقول إيه اللي يتقفل. الترخيص الساري ما بيتقفلش بيه حاجة؛
+     * والكود اللي من غير مشاهدة بيسيب الريموت شغال ويقفل المشاهدة بس.
+     */
+    fun gate(ctx: Context): Gate {
+        val st = check(ctx)
+        if (!st.active) {
+            return if (GATE_WHOLE_APP) Gate(true, true, st) else Gate(false, true, st)
+        }
+        return Gate(false, !st.viewing, st)
     }
 
     /** يحفظ الكود إن كان صالحاً. يرجع null عند النجاح أو رسالة الخطأ. */

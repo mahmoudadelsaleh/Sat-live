@@ -344,6 +344,7 @@ class MainActivity : AppCompatActivity() {
     private var rates: MutableMap<Int, Rate> = mutableMapOf()
     private var settingsDialog: AlertDialog? = null
     private var controlsDlg: AlertDialog? = null
+    private var licGate: License.Gate? = null
     private var quickBarView: LinearLayout? = null
     private lateinit var lockChip: TextView
     private var locked = false
@@ -654,7 +655,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, 0, 0, dp(4))
         }
         // أربع تابات: الريموت، المشاهدة، التفعيل، الإعدادات
-        activationPanel = ActivationPanel(this) { refreshList() }
+        activationPanel = ActivationPanel(this) { refreshList(); applyLicenseGate() }
         val pages = listOf(remotePage, root, activationPanel!!.view, buildSettingsPage())
         val titles = listOf("الريموت", "المشاهدة", "التفعيل", "الإعدادات")
         tabViews = titles.mapIndexed { i, title ->
@@ -692,6 +693,8 @@ class MainActivity : AppCompatActivity() {
         // البرنامج بيفتح افتراضياً على القناة المباشرة اللي الرسيفر شغال عليها
         current = allChannels().first()
         refreshList()
+        // نقرا الترخيص الأول، وبعدين نقرر — مش بنقفل حاجة قبل ما نعرف حالتنا
+        applyLicenseGate()
         applyOrientationForPage()
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
@@ -811,6 +814,7 @@ class MainActivity : AppCompatActivity() {
         currentPage = pos
         selectTab(pos)
         refreshHeader()
+        if (licGate?.blocked == true && pos != 2) { pager.currentItem = 2; return }
         if (pos == 1) viewerOpened = true
         applyPageVideo()
         if (pos != 0 && pos != 1) remotePage.refreshNow()
@@ -856,8 +860,8 @@ class MainActivity : AppCompatActivity() {
             .setTitle("SatLiveMas")
             .setItems(labels) { _, which ->
                 when (which) {
-                    0 -> pager.currentItem = 0
-                    1 -> pager.currentItem = 1
+                    0 -> if (licGate?.blocked == true) toast("فعّل التطبيق الأول") else pager.currentItem = 0
+                    1 -> if (licGate?.blocked == true) toast("فعّل التطبيق الأول") else pager.currentItem = 1
                     2 -> showSettings()
                     3 -> pickFloatPhoto.launch(arrayOf("image/*"))
                     4 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
@@ -941,6 +945,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startStream(ch: Channel) {
+        if (licGate?.watchingBlocked == true) { showWatchGate(); return }
         if (!viewerOpened) return
         handler.removeCallbacksAndMessages(null)
         current = ch
@@ -1590,6 +1595,45 @@ class MainActivity : AppCompatActivity() {
         moveTaskToBack(true)
     }
 
+    // ───── بوابة الترخيص ─────
+
+    /**
+     * بتتقرا بعد بناء الواجهة: لو مفيش ترخيص ساري، البرنامج بيفتح على صفحة التفعيل
+     * والتابات التانية بتتقفل — والصفحة نفسها مفتوحة دايماً.
+     */
+    private fun applyLicenseGate() {
+        val g = License.gate(this)
+        licGate = g
+        val blocked = g.blocked
+        for ((i, t) in tabViews.withIndex()) {
+            val on = !blocked || i == 2
+            t.isEnabled = on
+            t.alpha = if (on) 1f else 0.35f
+        }
+        pager.isUserInputEnabled = !blocked
+        if (blocked) {
+            stopped = true
+            try { player.stop() } catch (e: Exception) { }
+            if (currentPage != 2) pager.currentItem = 2
+            activationPanel?.refresh()
+        }
+    }
+
+    /** المشاهدة بس مقفولة: الريموت شغال، والقناة بتقول له إيه اللي ناقص. */
+    private fun showWatchGate() {
+        if (isFinishing) return
+        AlertDialog.Builder(this)
+            .setTitle("المشاهدة محتاجة تفعيل")
+            .setMessage(
+                "الريموت شغال عادي.\n\n" +
+                    "عشان تشوف القنوات على الموبايل، فعّل الاشتراك من صفحة التفعيل — " +
+                    "فيه تجربة أسبوع، وبعدها خطة بالمشاهدة."
+            )
+            .setPositiveButton("صفحة التفعيل") { _, _ -> pager.currentItem = 2 }
+            .setNegativeButton("لاحقاً", null)
+            .show()
+    }
+
     // ───── التحكم على الفيديو وصاحب سطح البث ─────
 
     /** كل أزرار المشاهدة في أيقونة واحدة على الفيديو. */
@@ -1768,6 +1812,7 @@ class MainActivity : AppCompatActivity() {
     /** القناة الشغالة على الرسيفر من الرابط الثابت /live/ — بتعيد التشغيل لما القناة تتغير. */
     private fun startLivePreview() {
         if (!started) return
+        if (licGate?.watchingBlocked == true) return
         handler.removeCallbacksAndMessages(null)
         stopped = false
         previewActive = true
