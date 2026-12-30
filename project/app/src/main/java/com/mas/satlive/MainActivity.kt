@@ -138,7 +138,12 @@ class Store(ctx: Context) {
     var volEst: Int
         get() = i("volest", 16)
         set(v) { pi("volest", v) }
-    /** حجم نافذة الفيديو: 0 أصغر مقاس، 1 كبير، 2 أفقي ملء الشاشة، 3 رأسي. */
+    /** دوران الصورة جوه مشغل الفيديو: 0 / 90 / 180 / 270. */
+    var videoRot: Int
+        get() = i("vrot", 0)
+        set(v) { pi("vrot", ((v % 360) + 360) % 360) }
+
+    /** حجم مشغل الفيديو: 0 أصغر مقاس، 1 كبير، 2 أفقي ملء الشاشة، 3 رأسي. */
     var videoStage: Int
         get() = i("vstage", 0).coerceIn(0, 3)
         set(v) {
@@ -312,6 +317,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnNextOv: TextView
     private lateinit var adapter: ChannelAdapter
     private lateinit var remoteAdapter: ChannelAdapter
+    private lateinit var stripAdapter: StripAdapter
+    private val hideStripR = Runnable { if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE }
     private lateinit var listOverlay: LinearLayout
     private var listKind = 0
     private var floatingMode = false
@@ -438,20 +445,24 @@ class MainActivity : AppCompatActivity() {
         }
         videoBox.addView(nowPlaying, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
         val btnFull = TextView(this).apply {
-            text = "⛶"; textSize = 26f; setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
-            setOnClickListener { Clicks.tick(this@MainActivity); toggleFullscreen() }
+            text = "⛶"; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            minWidth = dp(44); minHeight = dp(44)
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#E6101220"), Color.parseColor("#E6000000"), Color.parseColor("#99FFB74D"), false, 22)
+            elevation = dp(4).toFloat()
+            setOnClickListener { Clicks.tick(this@MainActivity); toggleVideoSize() }
         }
         val btnCtl = TextView(this).apply {
-            text = "☰"; textSize = 24f; setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(6), dp(12), dp(6))
+            text = "☰"; textSize = 20f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            minWidth = dp(44); minHeight = dp(44)
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#E6101220"), Color.parseColor("#E6000000"), Color.parseColor("#99FFB74D"), false, 22)
+            elevation = dp(4).toFloat()
             setOnClickListener { Clicks.tick(this@MainActivity); showControls() }
         }
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         topRight.addView(btnCtl)
         topRight.addView(btnFull)
         topRightView = topRight
-        videoBox.addView(topRight, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
+        videoBox.addView(topRight, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END).apply { setMargins(0, dp(6), dp(6), 0) })
         btnPrevOv = TextView(this).apply {
             text = "‹"; textSize = 48f; setTextColor(Color.WHITE); visibility = View.GONE
             setPadding(dp(16), 0, dp(16), 0); setOnClickListener { step(-1) }
@@ -568,26 +579,31 @@ class MainActivity : AppCompatActivity() {
 
         // كل أزرار المشاهدة اتلمّت في أيقونة واحدة على الفيديو (☰)، فمفيش شريط تحت الفيديو
 
-        // قائمة القنوات والمحطات بقت فوق الفيديو، وتظهر عند الطلب من الأزرار
+        // شريط القنوات على مشغل الفيديو: صف واحد على الحافة العريضة، بيختفي لوحده
         adapter = ChannelAdapter()
         remoteAdapter = ChannelAdapter()
-        val overlayList = RecyclerView(this).apply {
-            layoutManager = LinearLayoutManager(this@MainActivity)
-            adapter = this@MainActivity.adapter
-            setBackgroundColor(Color.parseColor("#F20F0E2A"))
+        stripAdapter = StripAdapter()
+        val strip = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity, LinearLayoutManager.HORIZONTAL, false)
+            adapter = stripAdapter
+            setBackgroundColor(Color.TRANSPARENT)
         }
         listOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#F20F0E2A"))
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setBackgroundColor(Color.parseColor("#7A000000"))
             visibility = View.GONE
-            addView(overlayList, LinearLayout.LayoutParams(MATCH, 0, 1f))
+            addView(strip, LinearLayout.LayoutParams(MATCH, WRAP))
         }
-        videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, MATCH).apply { topMargin = dp(52) })
+        videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
         fun qbtn(t: String, a: () -> Unit): TextView = TextView(this).apply {
-            text = t; textSize = 17f; setTextColor(Color.WHITE)
-            setPadding(dp(12), dp(4), dp(12), dp(4))
-            setBackgroundColor(Color.parseColor("#66000000"))
+            text = t; textSize = 18f; setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = dp(44); minHeight = dp(44)
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#E6101220"), Color.parseColor("#E6000000"), Color.parseColor("#99FFB74D"), false, 22)
+            elevation = dp(4).toFloat()
             setOnClickListener { Clicks.tick(this@MainActivity); a() }
         }
         val quickBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -595,7 +611,7 @@ class MainActivity : AppCompatActivity() {
         quickBar.addView(qbtn("📻") { toggleList(1) })
         quickBar.addView(qbtn("⧉") { enterPip() })
         quickBarView = quickBar
-        videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+        videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(dp(6), dp(6), 0, 0) })
 
         // شريحة القفل: بتظهر بس لما الفيديو يكون مقفول
         lockChip = TextView(this).apply {
@@ -792,6 +808,7 @@ class MainActivity : AppCompatActivity() {
         val it = items()
         adapter.submit(it, rates, store.thresholdKbps, current?.idx ?: -1)
         if (::remoteAdapter.isInitialized) remoteAdapter.submit(it, rates, store.thresholdKbps, current?.idx ?: -1)
+        if (::stripAdapter.isInitialized) stripAdapter.submit(it, current?.idx ?: -1)
     }
 
     private fun copyText(t: String) {
@@ -1100,6 +1117,13 @@ class MainActivity : AppCompatActivity() {
         applyVideoSize()
     }
 
+    /** تكبير المشغّل بس: من غير ما الهيدر ولا التابات ولا اتجاه الشاشة يتغيّروا. */
+    private fun toggleVideoSize() {
+        store.videoStage = if (store.videoStage == 1) 0 else 1
+        applyVideoSize()
+        toast(if (store.videoStage == 1) "المشغّل: كبير" else "المشغّل: أصغر مقاس")
+    }
+
     private fun toggleFullscreen() {
         if (fullscreen) {
             exitVideoFullscreen()
@@ -1159,6 +1183,31 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
+    /** دوران الصورة جوه المشغّل: 90 و270 بتصغّر الصورة عشان تدخل في النافذة. */
+    private fun applyVideoRotation() {
+        val deg = store.videoRot
+        for (v in listOfNotNull(vlcLayout, if (::vlcPreview.isInitialized) vlcPreview else null)) {
+            v.pivotX = v.width / 2f
+            v.pivotY = v.height / 2f
+            v.rotation = deg.toFloat()
+            v.scaleX = 1f
+            v.scaleY = 1f
+            val pw = (v.parent as? View)?.width ?: 0
+            val ph = (v.parent as? View)?.height ?: 0
+            if ((deg == 90 || deg == 270) && pw > 0 && ph > 0 && v.width > 0 && v.height > 0) {
+                val sc = minOf(pw.toFloat() / v.height, ph.toFloat() / v.width)
+                v.scaleX = sc
+                v.scaleY = sc
+            }
+        }
+    }
+
+    private fun cycleVideoRot() {
+        store.videoRot = store.videoRot + 90
+        applyVideoRotation()
+        toast("دوران الصورة: ${store.videoRot}°")
+    }
+
     private fun applyVideoSize() {
         if (fullscreen) return
         val lp = videoBox.layoutParams as? LinearLayout.LayoutParams ?: return
@@ -1189,7 +1238,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         when (store.orientMode) {
-            1 -> enterVideoFullscreen(true)
+            1 -> { /* ملء الشاشة اتشال: التكبير بقى للمشغّل بس */ }
             2 -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
             else -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
         }
@@ -1549,22 +1598,19 @@ class MainActivity : AppCompatActivity() {
     private fun toggleList(kind: Int) {
         if (licGate?.watchBlocked == true) { showGateNotice(); return }
         if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
-        if (listOverlay.visibility == View.VISIBLE && listKind == kind) {
-            listOverlay.visibility = View.GONE
-            return
-        }
+        if (listOverlay.visibility == View.VISIBLE && listKind == kind) { hideList(); return }
         listKind = kind
         refreshList()
-        // قائمة ضيقة شفافة على جنب الشاشة في الوضع العرضي (٣٠٪ من العرض)
-        val w = (resources.displayMetrics.widthPixels * 0.30f).toInt().coerceAtLeast(dp(150))
-        (listOverlay.layoutParams as? FrameLayout.LayoutParams)?.let {
-            it.width = w
-            it.height = MATCH
-            it.topMargin = 0
-            it.gravity = Gravity.END or Gravity.TOP
-            listOverlay.layoutParams = it
-        }
         listOverlay.visibility = View.VISIBLE
+        listOverlay.bringToFront()
+        handler.removeCallbacks(hideStripR)
+        handler.postDelayed(hideStripR, 2000)
+    }
+
+    /** ضغطة تانية أو انتهاء الثانيتين: الشريط يختفي. */
+    private fun hideList() {
+        handler.removeCallbacks(hideStripR)
+        if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE
     }
 
     /** رقم القناة اللي الرسيفر شغال عليها فعلاً، عشان صفّ القناة المباشرة يبقى رقمه معروف. */
@@ -1751,7 +1797,7 @@ class MainActivity : AppCompatActivity() {
         row(
             b("صوت −") { vol(AudioManager.ADJUST_LOWER) },
             b("صوت +") { vol(AudioManager.ADJUST_RAISE) },
-            b("حجم الشاشة") { cycleVideoStage() }
+            b("حجم المشغّل") { toggleVideoSize() }
         )
         delayBtn = b("تأخير البث: ${store.delaySec} ث") {
             bumpBuffer()
@@ -1771,7 +1817,8 @@ class MainActivity : AppCompatActivity() {
         )
         row(
             b("نفس التردد") { toggleSameTp() },
-            b("مع التلفاز") { toggleMode() }
+            b("مع التلفاز") { toggleMode() },
+            b("دوران الصورة") { cycleVideoRot() }
         )
         controlsDlg = AlertDialog.Builder(this)
             .setTitle("التحكم")
@@ -1900,6 +1947,7 @@ class MainActivity : AppCompatActivity() {
             player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
         } catch (e: Exception) { }
         boundLayout = target
+        target.post { applyVideoRotation() }
     }
 
     /** القناة الشغالة على الرسيفر من الرابط الثابت /live/ — بتعيد التشغيل لما القناة تتغير. */
@@ -1936,6 +1984,59 @@ class MainActivity : AppCompatActivity() {
                     previewActive = false
                     current?.let { startStream(it) }
                 }
+            }
+        }
+    }
+
+    // ───── شريط القنوات على المشغّل ─────
+
+    /** صف واحد أفقي: كل قناة شريحة صغيرة برقمها واسمها، وتنضغط تشغّل. */
+    inner class StripAdapter : RecyclerView.Adapter<StripAdapter.VH>() {
+        private var data: List<Channel> = emptyList()
+        private var cur = -1
+
+        fun submit(d: List<Channel>, c: Int) {
+            data = d; cur = c; notifyDataSetChanged()
+        }
+
+        inner class VH(val box: LinearLayout, val num: TextView, val name: TextView) :
+            RecyclerView.ViewHolder(box)
+
+        override fun onCreateViewHolder(p: ViewGroup, t: Int): VH {
+            val ctx = p.context
+            val box = LinearLayout(ctx).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(4), dp(8), dp(4))
+                layoutParams = RecyclerView.LayoutParams(dp(92), dp(54)).apply { setMargins(dp(3), 0, dp(3), 0) }
+                background = UiKit.grad(this@MainActivity, Color.parseColor("#E61A1C2E"), Color.parseColor("#E60B0C16"), Color.parseColor("#66595C80"), false, 16)
+                isClickable = true
+            }
+            val num = TextView(ctx).apply {
+                textSize = 14f; setTextColor(Color.parseColor("#FFB74D")); gravity = Gravity.CENTER
+                typeface = Typeface.DEFAULT_BOLD
+            }
+            val name = TextView(ctx).apply {
+                textSize = 10f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            box.addView(num, LinearLayout.LayoutParams(MATCH, WRAP))
+            box.addView(name, LinearLayout.LayoutParams(MATCH, WRAP))
+            return VH(box, num, name)
+        }
+
+        override fun getItemCount() = data.size
+
+        override fun onBindViewHolder(h: VH, pos: Int) {
+            val c = data[pos]
+            h.num.text = if (c.idx == 0) "●" else c.idx.toString()
+            h.name.text = cleanChannelName(c.name)
+            h.box.alpha = if (c.idx == cur) 1f else 0.8f
+            h.box.setOnClickListener {
+                Clicks.tick(this@MainActivity)
+                hideList()
+                play(c, true)
             }
         }
     }
