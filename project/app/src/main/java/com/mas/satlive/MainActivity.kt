@@ -840,9 +840,10 @@ class MainActivity : AppCompatActivity() {
         selectTab(pos)
         refreshHeader()
         if (pos == 1) viewerOpened = true
+        // الأول نظبط الحجم والاتجاه، وبعدين ننقل السطح ونشغّل — عشان السطح يكون جاهز قبل البث
+        applyOrientationForPage()
         applyPageVideo()
         if (pos != 0 && pos != 1) remotePage.refreshNow()
-        applyOrientationForPage()
     }
 
     private fun selectTab(i: Int) {
@@ -1051,43 +1052,41 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** ملء الشاشة لعرض القناة فقط: ننقل نافذة الفيديو وحدها فوق كل شيء. */
+    /**
+     * ملء الشاشة من غير ما نلمس سطح الفيديو: بنخفي الهيدر والتابات ونخلي الصورة تاخد الشاشة.
+     * نقل الصورة لحاوية تانية كان بيفصل السطح ويعيد ربطه والبث الحي ما بيرجعش يعرض — الشاشة تفضل سوداء.
+     */
     private fun enterVideoFullscreen(forceLandscape: Boolean) {
         if (fullscreen) return
         fullscreen = true
-        player.detachViews()
-        val parent = videoBox.parent as? ViewGroup
-        videoHome = parent
-        videoIndex = parent?.indexOfChild(videoBox) ?: 0
-        parent?.removeView(videoBox)
-        val ov = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        ov.addView(videoBox, FrameLayout.LayoutParams(MATCH, MATCH))
-        window.decorView.findViewById<ViewGroup>(android.R.id.content).addView(ov, ViewGroup.LayoutParams(MATCH, MATCH))
-        overlay = ov
+        header.visibility = View.GONE
+        tabs.visibility = View.GONE
         btnPrevOv.visibility = View.VISIBLE
         btnNextOv.visibility = View.VISIBLE
         pager.isUserInputEnabled = false
         setBars(false)
+        (videoBox.layoutParams as? LinearLayout.LayoutParams)?.let {
+            it.height = 0
+            it.weight = 1f
+            videoBox.layoutParams = it
+        }
         if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        player.attachViews(vlcLayout, null, false, true)
-        player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+        // لو البث وقف في رحلة تغيير الاتجاه، نعيد تشغيله مرة واحدة بعد ما الشكل يستقر
+        window.decorView.postDelayed({
+            if (started && !stopped && currentPage == 1 && !player.isPlaying) current?.let { startStream(it) }
+        }, 1200)
     }
 
     private fun exitVideoFullscreen() {
         if (!fullscreen) return
         fullscreen = false
-        player.detachViews()
-        val ov = overlay
-        ov?.removeView(videoBox)
-        (ov?.parent as? ViewGroup)?.removeView(ov)
-        overlay = null
-        videoHome?.addView(videoBox, videoIndex.coerceAtLeast(0),
-            LinearLayout.LayoutParams(MATCH, if (store.videoStage == 1) 0 else dp(200), if (store.videoStage == 1) 1f else 0f))
+        header.visibility = View.VISIBLE
+        tabs.visibility = View.VISIBLE
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
         pager.isUserInputEnabled = true
         setBars(true)
-        player.attachViews(vlcLayout, null, false, true)
-        player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+        applyVideoSize()
     }
 
     private fun toggleFullscreen() {
@@ -1631,8 +1630,10 @@ class MainActivity : AppCompatActivity() {
             header.visibility = View.GONE
             tabs.visibility = View.GONE
         } else {
-            header.visibility = View.VISIBLE
-            tabs.visibility = View.VISIBLE
+            if (!fullscreen) {
+                header.visibility = View.VISIBLE
+                tabs.visibility = View.VISIBLE
+            }
             setLocked(locked)
         }
     }
@@ -1911,6 +1912,11 @@ class MainActivity : AppCompatActivity() {
             0 -> { moveVideoTo(remotePage.preview); startLivePreview() }
             1 -> {
                 moveVideoTo(videoBox)
+                if (videoBox.width == 0 || videoBox.height == 0) {
+                    // السطح لسه ما اتقاسش بعد تغيير الاتجاه: نستنى دورة رسم واحدة
+                    videoBox.post { if (currentPage == 1) applyPageVideo() }
+                    return
+                }
                 if (previewActive || stopped) {
                     previewActive = false
                     current?.let { startStream(it) }
