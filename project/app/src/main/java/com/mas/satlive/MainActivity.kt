@@ -298,6 +298,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var libVLC: LibVLC
     private lateinit var player: MediaPlayer
     private lateinit var vlcLayout: VLCVideoLayout
+    /** سطح تاني لنافذة الريموت: كل سطح ثابت في مكانه، والمشغّل هو اللي يتربط باللي قدام. */
+    private lateinit var vlcPreview: VLCVideoLayout
+    private var boundLayout: VLCVideoLayout? = null
     private lateinit var videoBox: FrameLayout
     private lateinit var panel: LinearLayout
     private lateinit var list: RecyclerView
@@ -673,6 +676,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
         remotePage.attachList(remoteAdapter)
+        vlcPreview = VLCVideoLayout(this)
+        remotePage.preview.addView(vlcPreview, FrameLayout.LayoutParams(MATCH, MATCH))
 
         tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -736,6 +741,7 @@ class MainActivity : AppCompatActivity() {
         OverlayService.stopIt(this)
         player.attachViews(vlcLayout, null, false, true)
         player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
+        boundLayout = vlcLayout
         window.decorView.post { applyPageVideo() }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else checkReceiverOnStart()
@@ -745,7 +751,11 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         started = false
         // ولو البرنامج مخفي ورا الزر العائم، البث بيفضل شغال
-        if (!floatingMode && !isInPictureInPictureMode) { stopPlayback(); player.detachViews() }
+        if (!floatingMode && !isInPictureInPictureMode) {
+            stopPlayback()
+            player.detachViews()
+            boundLayout = null
+        }
     }
 
     override fun onDestroy() {
@@ -980,7 +990,8 @@ class MainActivity : AppCompatActivity() {
         store.lastIdx = ch.idx
         stopped = false
         nowPlaying.text = ch.name
-        playName = ch.name.trim()
+        // صفّ «القناة الحالية» مش اسم قناة؛ نعرض اسم القناة اللي الرسيفر عليها فعلاً
+        playName = if (ch.idx == 0 && tvName.isNotEmpty()) tvName else ch.name.trim()
         OverlayService.label = ch.name.trim()
         OverlayService.refresh()
         refreshHeader()
@@ -1875,16 +1886,20 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    /** سطح الفيديو واحد بس: بيتنقل بين تاب الريموت وتاب المشاهدة حسب اللي قدام. */
-    private fun moveVideoTo(host: FrameLayout) {
-        if (vlcLayout.parent === host) return
+    /**
+     * سطحين ثابتين: واحد في تاب المشاهدة وواحد في نافذة الريموت.
+     * بنربط المشغّل بالسطح اللي قدام بدل ما ننقل نفس الـView بين حاويتين —
+     * النقل كان بيسيب السطح بحجمه القديم فيرسم بره مكانه (فيديو مقلوب الحجم أو أسود).
+     */
+    private fun bindVideo(watch: Boolean) {
+        val target = if (watch) vlcLayout else vlcPreview
+        if (boundLayout === target) return
         try { player.detachViews() } catch (e: Exception) { }
-        (vlcLayout.parent as? ViewGroup)?.removeView(vlcLayout)
-        host.addView(vlcLayout, FrameLayout.LayoutParams(MATCH, MATCH))
         try {
-            player.attachViews(vlcLayout, null, false, true)
+            player.attachViews(target, null, false, true)
             player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
         } catch (e: Exception) { }
+        boundLayout = target
     }
 
     /** القناة الشغالة على الرسيفر من الرابط الثابت /live/ — بتعيد التشغيل لما القناة تتغير. */
@@ -1909,9 +1924,9 @@ class MainActivity : AppCompatActivity() {
     private fun applyPageVideo() {
         if (!started) return
         when (currentPage) {
-            0 -> { moveVideoTo(remotePage.preview); startLivePreview() }
+            0 -> { bindVideo(false); startLivePreview() }
             1 -> {
-                moveVideoTo(videoBox)
+                bindVideo(true)
                 if (videoBox.width == 0 || videoBox.height == 0) {
                     // السطح لسه ما اتقاسش بعد تغيير الاتجاه: نستنى دورة رسم واحدة
                     videoBox.post { if (currentPage == 1) applyPageVideo() }
