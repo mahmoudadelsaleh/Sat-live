@@ -1,5 +1,6 @@
 package com.mas.satlive
 
+import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -11,10 +12,13 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.media.AudioManager
 import android.net.Uri
+import android.provider.Settings
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.util.Rational
 import android.text.InputType
 import android.text.TextWatcher
 import android.view.Gravity
@@ -213,8 +217,12 @@ class Store(ctx: Context) {
         return r.kbps > thresholdKbps || r.gapMs > 1500
     }
 
-    fun bufferFor(idx: Int, m: Map<Int, Rate>): Int =
-        (if (isHeavy(idx, m)) maxOf(bufferMs, minOf(bufferMs * 2, 20000)) else bufferMs) + bufBoost * 1000
+    /** تأخير البث بالثواني: من ١ لـ ١٢، الافتراضي ٣. */
+    var delaySec: Int
+        get() = i("delaysec", 3).coerceIn(1, 12)
+        set(v) { pi("delaysec", v.coerceIn(1, 12)) }
+
+    fun bufferFor(idx: Int, m: Map<Int, Rate>): Int = delaySec * 1000
 }
 
 fun parseM3u(text: String): List<Channel> {
@@ -289,6 +297,12 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnPrevOv: TextView
     private lateinit var btnNextOv: TextView
     private lateinit var adapter: ChannelAdapter
+    private lateinit var remoteAdapter: ChannelAdapter
+    private lateinit var listOverlay: LinearLayout
+    private var listKind = 0
+    private var floatingMode = false
+    private var liveNum = -1
+    private var liveName = ""
     private lateinit var btnTp: TextView
     private lateinit var btnMode: TextView
     private lateinit var header: LinearLayout
@@ -340,6 +354,18 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
             } catch (e: Exception) { null }
             if (t != null) importM3u(t)
+        }
+    }
+
+    private val pickFloatPhoto = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val ok = try {
+                contentResolver.openInputStream(uri)?.use { ins ->
+                    java.io.File(filesDir, "float_photo").outputStream().use { out -> ins.copyTo(out) }
+                }
+                true
+            } catch (e: Exception) { false }
+            toast(if (ok) "تم حفظ صورة الزر العائم" else "تعذّر حفظ الصورة")
         }
     }
 
@@ -411,7 +437,7 @@ class MainActivity : AppCompatActivity() {
         header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
         header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
-        root.addView(videoBox, LinearLayout.LayoutParams(MATCH, dp(230)))
+        root.addView(videoBox, LinearLayout.LayoutParams(MATCH, 0, 1f))
 
         // لوحة التحكم
         panel = LinearLayout(this).apply {
@@ -480,24 +506,52 @@ class MainActivity : AppCompatActivity() {
         rowC.addView(btnBuf, LinearLayout.LayoutParams(0, WRAP, 2.2f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
         rowC.addView(btn("تصفير") { resetBuffer() }, lp())
         panel.addView(rowC)
+
+        val rowD = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        rowD.addView(btn("🔄 تحديث القنوات") { importFromReceiver() }, lp())
+        rowD.addView(btn("◱ زر عائم") { startFloating() }, lp())
+        panel.addView(rowD)
         updateToggleLabels()
         updateBufLabel()
 
         root.addView(panel, LinearLayout.LayoutParams(MATCH, WRAP))
 
-        // قائمة القنوات
+        // قائمة القنوات والمحطات بقت فوق الفيديو، وتظهر عند الطلب من الأزرار
         adapter = ChannelAdapter()
-        list = RecyclerView(this).apply {
+        remoteAdapter = ChannelAdapter()
+        val overlayList = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = this@MainActivity.adapter
+            setBackgroundColor(Color.parseColor("#F20F0E2A"))
         }
-        root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        listOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#F20F0E2A"))
+            visibility = View.GONE
+            addView(overlayList, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        }
+        videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, MATCH))
+
+        fun qbtn(t: String, a: () -> Unit): TextView = TextView(this).apply {
+            text = t; textSize = 17f; setTextColor(Color.WHITE)
+            setPadding(dp(12), dp(4), dp(12), dp(4))
+            setBackgroundColor(Color.parseColor("#66000000"))
+            setOnClickListener { Clicks.tick(this@MainActivity); a() }
+        }
+        val quickBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        quickBar.addView(qbtn("📺") { toggleList(0) })
+        quickBar.addView(qbtn("📻") { toggleList(1) })
+        quickBar.addView(qbtn("⧉") { enterPip() })
+        videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
         remotePage = RemoteView(this, object : RemoteView.Host {
             override fun requestLogo(name: String) { logoTarget = name; pickLogo.launch(arrayOf("image/*")) }
             override fun remoteVisible(): Boolean = started
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
             override fun onRadioKey() { askRadio() }
+            override fun streaming(): Boolean = started && !stopped
+            override fun onListKind(kind: Int) { listKind = kind; refreshList() }
         })
+        remotePage.attachList(remoteAdapter)
 
         tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -540,8 +594,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(all)
         selectTab(0)
 
-        val last = store.lastIdx
-        current = allChannels().firstOrNull { it.idx == last } ?: store.channels.first()
+        // البرنامج بيفتح افتراضياً على القناة المباشرة اللي الرسيفر شغال عليها
+        current = allChannels().first()
         refreshList()
         applyOrientationForPage()
 
@@ -555,6 +609,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         started = true
+        floatingMode = false
+        OverlayService.stopIt(this)
         player.attachViews(vlcLayout, null, false, true)
         player.setVideoScale(MediaPlayer.ScaleType.SURFACE_BEST_FIT)
         if (!scanning) current?.let { play(it) }
@@ -565,8 +621,8 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         started = false
-        stopPlayback()
-        player.detachViews()
+        // ولو البرنامج مخفي ورا الزر العائم، البث بيفضل شغال
+        if (!floatingMode) { stopPlayback(); player.detachViews() }
     }
 
     override fun onDestroy() {
@@ -588,14 +644,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun allChannels(): List<Channel> = listOf(Channel(0, allReceiverName)) + store.channels
 
-    private fun items(): List<Channel> = allChannels().filter { c ->
-        (filter.isBlank() || c.name.contains(filter, true) || c.idx.toString() == filter.trim()) &&
-            !(store.hideHeavy && store.isHeavy(c.idx, rates)) &&
-            (!sameTpOnly || tvTp < 0 || c.idx == 0 || c.tp == tvTp)
+    /** قائمة واحدة في المرة: قنوات التلفزيون (وفيها صفّ القناة المباشرة) أو محطات الراديو. */
+    private fun items(): List<Channel> {
+        val base = if (listKind == 1) store.channels.filter { it.radio } else allChannels().filter { !it.radio }
+        return base.filter { c ->
+            (filter.isBlank() || c.name.contains(filter, true) || c.idx.toString() == filter.trim()) &&
+                !(store.hideHeavy && c.idx != 0 && store.isHeavy(c.idx, rates)) &&
+                (!sameTpOnly || tvTp < 0 || c.idx == 0 || c.tp == tvTp)
+        }
     }
 
     private fun refreshList() {
-        adapter.submit(items(), rates, store.thresholdKbps, current?.idx ?: -1)
+        val it = items()
+        adapter.submit(it, rates, store.thresholdKbps, current?.idx ?: -1)
+        if (::remoteAdapter.isInitialized) remoteAdapter.submit(it, rates, store.thresholdKbps, current?.idx ?: -1)
     }
 
     private fun copyText(t: String) {
@@ -695,7 +757,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showMenu() {
         val labels = arrayOf(
-            "الريموت", "المشاهدة", "الإعدادات", "عن البرنامج والمطوّر", "خروج"
+            "الريموت", "المشاهدة", "الإعدادات", "صورة الزر العائم", "عن البرنامج والمطوّر", "خروج"
         )
         AlertDialog.Builder(this)
             .setTitle("SatLiveMas")
@@ -704,8 +766,9 @@ class MainActivity : AppCompatActivity() {
                     0 -> pager.currentItem = 0
                     1 -> pager.currentItem = 1
                     2 -> showSettings()
-                    3 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
-                    4 -> confirmExit()
+                    3 -> pickFloatPhoto.launch(arrayOf("image/*"))
+                    4 -> startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+                    5 -> confirmExit()
                 }
             }
             .show()
@@ -781,6 +844,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         startStream(ch)
+        if (ch.idx == 0) resolveLive()
     }
 
     private fun startStream(ch: Channel) {
@@ -791,6 +855,8 @@ class MainActivity : AppCompatActivity() {
         stopped = false
         nowPlaying.text = ch.name
         playName = ch.name.trim()
+        OverlayService.label = ch.name.trim()
+        OverlayService.refresh()
         refreshHeader()
         val ms = store.bufferFor(ch.idx, rates)
         val m = Media(libVLC, Uri.parse(store.url(ch.idx)))
@@ -887,7 +953,7 @@ class MainActivity : AppCompatActivity() {
         ov?.removeView(videoBox)
         (ov?.parent as? ViewGroup)?.removeView(ov)
         overlay = null
-        videoHome?.addView(videoBox, videoIndex.coerceAtLeast(0), LinearLayout.LayoutParams(MATCH, dp(230)))
+        videoHome?.addView(videoBox, videoIndex.coerceAtLeast(0), LinearLayout.LayoutParams(MATCH, 0, 1f))
         btnPrevOv.visibility = View.GONE
         btnNextOv.visibility = View.GONE
         pager.isUserInputEnabled = true
@@ -917,22 +983,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateBufLabel() {
-        val total = (store.bufferMs + store.bufBoost * 1000) / 1000.0
-        btnBuf.text = "بفر +١ث   (${store.bufBoost}/10 • ${String.format(Locale.US, "%.1f", total)}ث)"
+        btnBuf.text = "تأخير البث: ${store.delaySec} ث"
     }
 
+    /** كل ضغطة تزوّد ثانية، من ١ لـ ١٢، وبعد ١٢ ترجع لـ ١. */
     private fun bumpBuffer() {
-        if (store.bufBoost >= 10) {
-            toast("وصلت للحد الأقصى: ١٠ ضغطات (+١٠ ثوانٍ)")
-            return
-        }
-        store.bufBoost = store.bufBoost + 1
+        store.delaySec = if (store.delaySec >= 12) 1 else store.delaySec + 1
         updateBufLabel()
         scheduleBufferRestart()
     }
 
     private fun resetBuffer() {
-        store.bufBoost = 0
+        store.delaySec = 3
         updateBufLabel()
         scheduleBufferRestart()
     }
@@ -976,7 +1038,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshHeader() {
         val n = when {
-            currentPage == 1 && playName.isNotEmpty() -> "📱 $playName"
+            currentPage == 1 && playName.isNotEmpty() ->
+                "📱 $playName" + (if (liveNum > 0 && playName == liveName) " • رقم $liveNum" else "")
             tvName.isNotEmpty() -> "📺 $tvName"
             else -> "غير متصل"
         }
@@ -1006,7 +1069,7 @@ class MainActivity : AppCompatActivity() {
         val fPath = field("مسار صفحة الرسيفر (مثل /m/Login.htm)", store.webPath)
         val fUser = field("اليوزر", store.user)
         val fPass = field("الباسورد", store.pass)
-        val fBuf = field("حجم البفر (مللي ثانية)", store.bufferMs.toString(), num)
+        val fBuf = field("تأخير البث (ثوانٍ ١–١٢)", store.delaySec.toString(), num)
         val fThr = field("حد القناة الثقيلة (kb/s)", store.thresholdKbps.toString(), num)
         val cb = CheckBox(this).apply { text = "إخفاء القنوات الثقيلة"; isChecked = store.hideHeavy }
         ll.addView(cb)
@@ -1050,7 +1113,7 @@ class MainActivity : AppCompatActivity() {
             store.webPath = fPath.text.toString().ifBlank { "/" }
             store.user = fUser.text.toString()
             store.pass = fPass.text.toString()
-            store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)
+            store.delaySec = (fBuf.text.toString().toIntOrNull() ?: 3).coerceIn(1, 12)
             store.thresholdKbps = fThr.text.toString().toIntOrNull() ?: 3500
             updateBufLabel()
             store.hideHeavy = cb.isChecked
@@ -1302,6 +1365,72 @@ class MainActivity : AppCompatActivity() {
         } finally {
             c?.disconnect()
         }
+    }
+
+    // ───── القوائم والزر العائم وصورة في صورة ─────
+
+    /** يفتح قائمة القنوات أو المحطات فوق الفيديو، وضغطة تانية تقفلها. */
+    private fun toggleList(kind: Int) {
+        if (listOverlay.visibility == View.VISIBLE && listKind == kind) {
+            listOverlay.visibility = View.GONE
+            return
+        }
+        listKind = kind
+        refreshList()
+        listOverlay.visibility = View.VISIBLE
+    }
+
+    /** رقم القناة اللي الرسيفر شغال عليها فعلاً، عشان صفّ القناة المباشرة يبقى رقمه معروف. */
+    private fun resolveLive() {
+        thread {
+            val cur = ReceiverApi.shared(this).currentChannel() ?: return@thread
+            val nm = cleanChannelName(cur.name)
+            val pos = store.channels.indexOfFirst {
+                !it.radio && ((it.id >= 0 && it.id == cur.id) || cleanChannelName(it.name) == nm)
+            }
+            runOnUiThread {
+                liveName = nm
+                liveNum = if (pos >= 0) pos + 1 else -1
+                refreshHeader()
+            }
+        }
+    }
+
+    private fun enterPip() {
+        try {
+            val b = PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build()
+            enterPictureInPictureMode(b)
+        } catch (e: Exception) {
+            toast("الصورة في صورة مش متاحة على الجهاز ده")
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isInPip: Boolean, c: Configuration) {
+        super.onPictureInPictureModeChanged(isInPip, c)
+        if (isInPip && ::listOverlay.isInitialized) listOverlay.visibility = View.GONE
+    }
+
+    private fun floatPhotoPath(): String = java.io.File(filesDir, "float_photo").absolutePath
+
+    /** يخفي البرنامج ويسيب الزر العائم على حرف الشاشة. */
+    private fun startFloating() {
+        if (!Settings.canDrawOverlays(this)) {
+            toast("اسمح لسات لايف 2 إنه يظهر فوق التطبيقات، وبعدين اضغط الزر تاني")
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+            } catch (e: Exception) { }
+            return
+        }
+        OverlayService.label = playName.ifEmpty { tvName }
+        OverlayService.photo = floatPhotoPath()
+        try {
+            startForegroundService(Intent(this, OverlayService::class.java))
+        } catch (e: Exception) {
+            toast("تعذّر تشغيل الزر العائم")
+            return
+        }
+        floatingMode = true
+        moveTaskToBack(true)
     }
 
     // ───── محوّل القائمة ─────

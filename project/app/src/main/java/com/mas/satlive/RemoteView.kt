@@ -26,6 +26,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.recyclerview.widget.RecyclerView
 import java.util.concurrent.Executors
 
 data class RemoteTheme(val name: String, val bodyTop: Int, val bodyBottom: Int, val stroke: Int, val key: Int, val accent: Int)
@@ -62,6 +63,10 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun onCurrent(cur: CurChannel?)
         /** زر TV/RADIO في الريموت: مش بيتبعت للرسيفر مباشرة، التطبيق بيسأل ويجلب قنوات الراديو. */
         fun onRadioKey()
+        /** البث شغال؟ لو أيوه مفيش أي طلب دوري للرسيفر. */
+        fun streaming(): Boolean
+        /** تبديل القائمة بين القنوات (٠) والمحطات (١). */
+        fun onListKind(kind: Int)
     }
 
     private val store = Store(act.applicationContext)
@@ -83,6 +88,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private lateinit var tvVol: TextView
     private lateinit var volBar: ProgressBar
     private lateinit var tvStatus: TextView
+    private var listHost: FrameLayout? = null
+    private var listAdapter: RecyclerView.Adapter<*>? = null
+    private var lamp: View? = null
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
@@ -97,7 +105,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     private val poll = object : Runnable {
         override fun run() {
-            if (host.remoteVisible()) refreshNow()
+            if (host.remoteVisible() && !host.streaming()) refreshNow()
             h.postDelayed(this, 6000)
         }
     }
@@ -161,10 +169,15 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
         root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, 1.75f))
-        root.addView(buildInfo(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
+        root.addView(buildSide(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+        // لمبة الريموت: خضراء وقت الإرسال، حمراء لما مفيش اتصال، صفراء استعداد
+        lamp = View(act).apply {
+            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(AMBER) }
+        }
+        addView(lamp, FrameLayout.LayoutParams(dp(11), dp(11), Gravity.TOP or Gravity.START).apply { setMargins(dp(14), dp(14), 0, 0) })
+        mountList()
         applyCurrent(lastCur)
-        setVol(store.volEst)
     }
 
     private fun key(
@@ -233,7 +246,13 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         rowOf(
             1.0f,
             key("⏻", "power", hex("#D32020"), size = 16f) to 1f,
-            brand() to 1.6f,
+            circle(ColourWheelView(act, REMOTE_THEMES.map { it.accent }, { i ->
+                h.post {
+                    store.remoteTheme = i
+                    theme = REMOTE_THEMES[i]
+                    build()
+                }
+            }).apply { selected = store.remoteTheme }) to 1.6f,
             key("MUTE", "mute", size = 9f) to 1f
         )
         // الألوان
@@ -290,85 +309,76 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         return body
     }
 
-    private fun buildInfo(): View {
+    /** العمود الشمال: صورة مصغّرة للقناة، وأيقونتا القوائم، والقائمة نفسها. */
+    private fun buildSide(): View {
         val col = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             gravity = Gravity.CENTER_HORIZONTAL
             background = grad(hex("#1E1F2D"), hex("#12131C"), hex("#30324A"), false, 22)
-            setPadding(dp(8), dp(10), dp(8), dp(10))
+            setPadding(dp(6), dp(8), dp(6), dp(6))
         }
         fun txt(size: Float, color: Int, bold: Boolean = false) = TextView(act).apply {
             textSize = size; setTextColor(color); gravity = Gravity.CENTER
             if (bold) typeface = Typeface.DEFAULT_BOLD
         }
-        fun lp(top: Int = 6) = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(top) }
 
         val logoBox = FrameLayout(act).apply {
             background = grad(hex("#2A2C42"), hex("#1A1B2A"), hex("#4A4D70"), true, 0)
+            setOnClickListener { refreshNow() }
+            setOnLongClickListener {
+                if (currentName.isNotEmpty()) host.requestLogo(currentName)
+                true
+            }
         }
-        logoImg = ImageView(act).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }
-        logoInitial = TextView(act).apply { textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
+        logoImg = ImageView(act).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(8), dp(8), dp(8), dp(8)) }
+        logoInitial = TextView(act).apply { textSize = 26f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
         logoBox.addView(logoImg, FrameLayout.LayoutParams(MATCH, MATCH))
         logoBox.addView(logoInitial, FrameLayout.LayoutParams(MATCH, MATCH))
-        logoBox.setOnLongClickListener {
-            if (currentName.isNotEmpty()) host.requestLogo(currentName)
-            true
-        }
-        col.addView(logoBox, LinearLayout.LayoutParams(dp(76), dp(76)))
-        col.addView(txt(8f, Color.GRAY).apply { text = "اضغط مطولاً على الشعار لتغييره" }, lp(2))
+        col.addView(logoBox, LinearLayout.LayoutParams(dp(80), dp(80)).apply { topMargin = dp(2) })
 
-        tvName = txt(15f, Color.WHITE, true).apply { maxLines = 3 }
-        col.addView(tvName, lp(8))
-        tvNum = txt(12f, hex("#CFD0DA")); col.addView(tvNum, lp(6))
-        tvFreq = txt(12f, hex("#CFD0DA")); col.addView(tvFreq, lp(4))
-        tvSat = txt(12f, hex("#CFD0DA")); col.addView(tvSat, lp(4))
+        tvName = txt(13f, Color.WHITE, true).apply { maxLines = 2 }
+        col.addView(tvName, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        tvNum = txt(11f, hex("#CFD0DA"))
+        col.addView(tvNum, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(2) })
 
-        tvVol = txt(11f, hex("#CFD0DA")); col.addView(tvVol, lp(12))
-        volBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 32
-            progressTintList = ColorStateList.valueOf(theme.accent)
-        }
-        col.addView(volBar, LinearLayout.LayoutParams(MATCH, dp(10)).apply { topMargin = dp(4) })
-
-        val ex = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        fun mk(label: String, name: String, rep: Boolean) = key(label, name, size = 10f, radius = 40, repeat = rep)
-        ex.addView(mk("CH −", "channel_down", true), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        ex.addView(mk("CH +", "channel_up", true), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        col.addView(ex, lp(14))
-        val ex2 = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        ex2.addView(mk("SOURCE", "source", false), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        ex2.addView(mk("VFMT", "vfmt", false), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        col.addView(ex2, lp(6))
-
-        col.addView(TextView(act).apply {
-            text = "🎨 لون الريموت"; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+        // أيقونتان بس: قنوات ومحطات
+        val icons = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        fun iconBtn(t: String, a: () -> Unit) = TextView(act).apply {
+            text = t; textSize = 16f; gravity = Gravity.CENTER; setTextColor(Color.WHITE)
             background = keyBg(hex("#34364F"), 40)
-            setPadding(dp(8), dp(8), dp(8), dp(8))
-            setOnClickListener { chooseTheme() }
-        }, lp(14))
-
-        tvStatus = txt(10f, Color.GRAY).apply { typeface = Typeface.MONOSPACE; text = "● جاهز" }
-        col.addView(tvStatus, lp(10))
-
-        return ScrollView(act).apply {
-            isFillViewport = true
-            addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
+            setOnClickListener { Clicks.tick(act); a() }
         }
+        icons.addView(iconBtn("📺") { host.onListKind(0) },
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(4)) })
+        icons.addView(iconBtn("📻") { host.onListKind(1) },
+            LinearLayout.LayoutParams(0, dp(34), 1f).apply { setMargins(dp(2), dp(6), dp(2), dp(4)) })
+        col.addView(icons)
+
+        listHost = FrameLayout(act)
+        col.addView(listHost, LinearLayout.LayoutParams(MATCH, 0, 1f))
+
+        tvStatus = txt(9f, Color.GRAY).apply { typeface = Typeface.MONOSPACE; text = "● جاهز"; maxLines = 1 }
+        col.addView(tvStatus, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(3) })
+        return col
     }
 
-    private fun chooseTheme() {
-        val names = REMOTE_THEMES.map { it.name }.toTypedArray()
-        AlertDialog.Builder(act)
-            .setTitle("لون الريموت")
-            .setSingleChoiceItems(names, store.remoteTheme.coerceIn(0, names.size - 1)) { d, which ->
-                store.remoteTheme = which
-                theme = REMOTE_THEMES[which]
-                d.dismiss()
-                build()
-            }
-            .setNegativeButton("إلغاء", null)
-            .show()
+    /** القائمة بتتحط هنا من الشاشة الرئيسية (نفس المحوّل اللي فوق الفيديو). */
+    fun attachList(a: RecyclerView.Adapter<*>) {
+        listAdapter = a
+        mountList()
+    }
+
+    private fun mountList() {
+        val host = listHost ?: return
+        val a = listAdapter ?: return
+        host.removeAllViews()
+        val rv = RecyclerView(act).apply {
+            layoutManager = androidx.recyclerview.widget.LinearLayoutManager(act)
+            adapter = a
+            setBackgroundColor(Color.TRANSPARENT)
+        }
+        host.addView(rv, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     // ───── معلومات القناة ─────
@@ -401,8 +411,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         if (cur == null) {
             currentName = ""
             tvName.text = "غير متصل"
-            tvNum.text = ""; tvFreq.text = ""; tvSat.text = ""
+            tvNum.text = ""
             setLogo("")
+            setLamp(RED)
             return
         }
         val name = cleanChannelName(cur.name)
@@ -412,32 +423,13 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         val chs = store.channels
         val pos = chs.indexOfFirst { (it.id >= 0 && it.id == cur.id) || norm(it.name) == norm(name) }
         tvNum.text = "رقم القناة: " + (if (pos >= 0) "${pos + 1}" else "—")
-        val info = if (cur.tp >= 0) store.tpInfo(cur.tp) else null
-        if (info != null) {
-            tvFreq.text = "التردد: ${info.freq} ${info.pol} ${info.sr}"
-            tvSat.text = "القمر: " + satLabel(info.orbit10, info.west)
-        } else {
-            tvSat.text = if (cur.tp >= 0) "القمر #${cur.tp shr 16} • TP ${cur.tp and 0xFFFF}" else ""
-            tvFreq.text = "التردد: جارٍ القراءة…"
-            if (cur.tp >= 0) {
-                TpSniffer.fetch(store, cur.tp) { res ->
-                    post {
-                        if (res != null) applyCurrent(lastCur) else tvFreq.text = "التردد: غير متاح من الرسيفر"
-                    }
-                }
-            } else {
-                tvFreq.text = ""
-            }
-        }
+        setLamp(AMBER)
     }
 
-    // ───── الصوت (تقديري) ─────
-
-    private fun setVol(v: Int) {
-        val x = v.coerceIn(0, 32)
-        store.volEst = x
-        volBar.progress = if (muted) 0 else x
-        tvVol.text = if (muted) "الصوت: 🔇 مكتوم" else "الصوت: $x / 32 (تقديري)"
+    private fun setLamp(c: Int) {
+        val l = lamp ?: return
+        (l.background as? GradientDrawable)?.setColor(c)
+        l.invalidate()
     }
 
     // ───── الإرسال ─────
@@ -490,14 +482,17 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private fun send(name: String) {
         if (name == "tv_radio") { host.onRadioKey(); return }
         status("● $name", ORANGE)
+        setLamp(GREEN)
         exec.execute {
             val r = api.key(name)
             post {
                 if (r.code in 200..299) {
                     status("✓ $name", GREEN)
+                    setLamp(AMBER)
                     onKeyOk(name)
                 } else {
                     status("✗ $name (${r.code}) ${r.body.take(40)} | login=${api.lastLogin?.code}", RED)
+                    setLamp(RED)
                 }
             }
         }
@@ -505,9 +500,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     private fun onKeyOk(name: String) {
         when (name) {
-            "volumn_up" -> { muted = false; setVol(store.volEst + 1) }
-            "volumn_down" -> { muted = false; setVol(store.volEst - 1) }
-            "mute" -> { muted = !muted; setVol(store.volEst) }
+            "mute" -> muted = !muted
+            "volumn_up", "volumn_down" -> muted = false
         }
         if (name in chKeys) postDelayed({ refreshNow() }, 1500)
     }
