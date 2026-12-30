@@ -148,7 +148,7 @@ class Store(ctx: Context) {
         }
 
     var orientMode: Int
-        get() = i("orient", 0)
+        get() = i("orient", 1)
         set(v) { pi("orient", v) }
     var imported: Boolean
         get() = p.getBoolean("imported", false)
@@ -354,6 +354,8 @@ class MainActivity : AppCompatActivity() {
     private var settingsDialog: AlertDialog? = null
     private var controlsDlg: AlertDialog? = null
     private var licGate: License.Gate? = null
+    /** منتهي الاشتراك: الصورة نافذة صغيرة نضيفة بدون أي زر عليها. */
+    private var gateChrome = false
     private lateinit var gateNotice: TextView
     private var quickBarView: LinearLayout? = null
     private lateinit var lockChip: TextView
@@ -431,7 +433,7 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#99000000"))
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
-        // اسم القناة بقى في الهيدر، مش فوق الصورة
+        videoBox.addView(nowPlaying, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.START))
         val btnFull = TextView(this).apply {
             text = "⛶"; textSize = 26f; setTextColor(Color.WHITE)
             setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -443,7 +445,10 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { Clicks.tick(this@MainActivity); showControls() }
         }
         val topRight = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        topRightView = null
+        topRight.addView(btnCtl)
+        topRight.addView(btnFull)
+        topRightView = topRight
+        videoBox.addView(topRight, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.END))
         btnPrevOv = TextView(this).apply {
             text = "‹"; textSize = 48f; setTextColor(Color.WHITE); visibility = View.GONE
             setPadding(dp(16), 0, dp(16), 0); setOnClickListener { step(-1) }
@@ -586,8 +591,8 @@ class MainActivity : AppCompatActivity() {
         quickBar.addView(qbtn("📺") { toggleList(0) })
         quickBar.addView(qbtn("📻") { toggleList(1) })
         quickBar.addView(qbtn("⧉") { enterPip() })
-        // مفيش أي زر فوق الصورة — الأزرار في الهيدر والقائمة
-        quickBarView = null
+        quickBarView = quickBar
+        videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
 
         // شريحة القفل: بتظهر بس لما الفيديو يكون مقفول
         lockChip = TextView(this).apply {
@@ -1124,6 +1129,7 @@ class MainActivity : AppCompatActivity() {
 
     /** حجم الفيديو: أصغر ← كبير ← أفقي ملء الشاشة ← رأسي. */
     private fun cycleVideoStage() {
+        if (gateChrome) { showGateNotice(); return }
         store.videoStage = (store.videoStage + 1) % 4
         applyVideoStage()
     }
@@ -1146,7 +1152,8 @@ class MainActivity : AppCompatActivity() {
     private fun applyVideoSize() {
         if (fullscreen) return
         val lp = videoBox.layoutParams as? LinearLayout.LayoutParams ?: return
-        if (store.videoStage == 1) { lp.height = 0; lp.weight = 1f } else { lp.height = dp(200); lp.weight = 0f }
+        val big = !gateChrome && store.videoStage == 1
+        if (big) { lp.height = 0; lp.weight = 1f } else { lp.height = dp(200); lp.weight = 0f }
         videoBox.layoutParams = lp
     }
 
@@ -1669,6 +1676,15 @@ class MainActivity : AppCompatActivity() {
         val show = g.blocked || g.watchBlocked
         gateNotice.visibility = if (show) View.VISIBLE else View.GONE
         gateNotice.text = if (g.blocked) "انتهى الاشتراك • فعّل" else "من غير مشاهدة • فعّل"
+        // منتهي الاشتراك: نشيل كل زر من على الصورة ونصغّر النافذة — والترخيص الساري زي ما هو
+        gateChrome = g.blocked
+        val chrome = !gateChrome && !isInPictureInPictureMode
+        quickBarView?.visibility = if (chrome) View.VISIBLE else View.GONE
+        topRightView?.visibility = if (chrome) View.VISIBLE else View.GONE
+        if (::nowPlaying.isInitialized) nowPlaying.visibility = if (chrome) View.VISIBLE else View.GONE
+        if (gateChrome && fullscreen) exitVideoFullscreen()
+        applyVideoSize()
+        if (!gateChrome) applyOrientationForPage()
         if (show) activationPanel?.refresh()
     }
 
