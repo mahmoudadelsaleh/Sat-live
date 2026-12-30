@@ -1022,7 +1022,6 @@ class MainActivity : AppCompatActivity() {
             store.syncReceiver = cbSync.isChecked
             store.okAfterDigits = cbOk.isChecked
             ReceiverApi.reset()
-            loginErrorShown = false
             updateToggleLabels()
             refreshList()
             current?.let { play(it) }
