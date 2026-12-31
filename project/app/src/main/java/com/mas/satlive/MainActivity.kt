@@ -320,6 +320,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var adapter: ChannelAdapter
     private lateinit var remoteAdapter: ChannelAdapter
     private lateinit var stripRow: LinearLayout
+    private lateinit var toolRow: LinearLayout
     private val hideStripR = Runnable { if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE }
     private lateinit var listOverlay: LinearLayout
     private var listKind = 0
@@ -611,11 +612,20 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
         }
-        listOverlay = LinearLayout(this).apply {
+        toolRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        listOverlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
             setBackgroundColor(Color.TRANSPARENT)
             visibility = View.GONE
             addView(stripRow, LinearLayout.LayoutParams(MATCH, WRAP))
+            addView(toolRow, LinearLayout.LayoutParams(WRAP, WRAP).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                topMargin = dp(5)
+                bottomMargin = dp(6)
+            })
         }
         videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
 
@@ -2056,12 +2066,24 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** شريط مفرود: أيقونات صغيرة على الحافة كلها مرة واحدة، شفاف، وبيتلم بضغطة أو بعد ثانيتين. */
+    /**
+     * شريطين على حافة الفيديو، شفافين وبيتلموا مع بعض بضغطة أو بعد ثانيتين:
+     * فوق: أيقونات القنوات مفرودة، وتحت: صف صغير بأدوات البث (بفر، لقطة، تسجيل فيديو، تسجيل صوت).
+     */
     private fun refreshStrip(list: List<Channel>) {
+        // حارس: أي عطل في الشريط بيخفيه ويسيب التطبيق فاتح، مش بيوقّعه
+        try {
+            buildStrip(list)
+        } catch (e: Throwable) {
+            try { if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE } catch (t: Throwable) { }
+        }
+    }
+
+    private fun buildStrip(list: List<Channel>) {
+        if (!::stripRow.isInitialized || !::toolRow.isInitialized) return
         stripRow.removeAllViews()
-        val max = 8   // مع الأربع أزرار بيفضل كل زر في الشريط بحجم ينضغط
-        val shown = list.take(max)
-        for (c in shown) {
+        val max = 12
+        for (c in list.take(max)) {
             val cell = TextView(this).apply {
                 text = if (c.idx == 0) "●" else if (c.radio) "📻" else c.idx.toString()
                 textSize = 11f
@@ -2074,39 +2096,36 @@ class MainActivity : AppCompatActivity() {
                 )
                 setOnClickListener { Clicks.tick(this@MainActivity); hideList(); play(c, true) }
             }
-            stripRow.addView(cell, LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+            stripRow.addView(cell, LinearLayout.LayoutParams(0, dp(26), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
         }
         if (list.size > max) {
             stripRow.addView(TextView(this).apply {
                 text = "+${list.size - max}"
                 textSize = 10f; setTextColor(Color.parseColor("#CFD0DA")); gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(0, dp(28), 0.8f))
+            }, LinearLayout.LayoutParams(0, dp(26), 0.8f))
         }
 
-        // أزرار الشريط: البفر، اللقطة، تسجيل فيديو، تسجيل صوت
-        stripRow.addView(TextView(this).apply {
-            text = "🎚"; textSize = 12f; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            background = UiKit.grad(this@MainActivity, Color.parseColor("#66000000"), Color.parseColor("#33000000"), Color.parseColor("#66FFFFFF"), true, 0)
-            setOnClickListener {
-                Clicks.tick(this@MainActivity)
-                bumpBuffer()
-                toast("تأخير البث: ${store.delaySec} ث")
-            }
-            setOnLongClickListener { resetBuffer(); toast("تأخير البث: ${store.delaySec} ث"); true }
-        }, LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        toolRow.removeAllViews()
+        val cell = LinearLayout.LayoutParams(dp(46), dp(26)).apply { setMargins(dp(3), 0, dp(3), 0) }
 
-        stripRow.addView(stripIcon("📷", false) { startCapture(CaptureService.ACTION_SHOT) })
+        toolRow.addView(stripIcon("🎚", false) {
+            bumpBuffer()
+            toast("تأخير البث: ${store.delaySec} ث")
+        }.apply {
+            setOnLongClickListener { resetBuffer(); toast("تأخير البث: ${store.delaySec} ث"); true }
+        }, cell)
+
+        toolRow.addView(stripIcon("📷", false) { startCapture(CaptureService.ACTION_SHOT) }, cell)
 
         val recVideo = CaptureService.recordingVideo
-        stripRow.addView(stripIcon("⏺", recVideo) {
+        toolRow.addView(stripIcon("⏺", recVideo) {
             startCapture(if (recVideo) CaptureService.ACTION_STOP else CaptureService.ACTION_REC_VIDEO)
-        })
+        }, cell)
 
         val recAudio = CaptureService.recordingAudio
-        stripRow.addView(stripIcon("🎙", recAudio) {
+        toolRow.addView(stripIcon("🎙", recAudio) {
             startCapture(if (recAudio) CaptureService.ACTION_STOP else CaptureService.ACTION_REC_AUDIO)
-        })
+        }, cell)
     }
 
     private fun stripIcon(t: String, active: Boolean, a: () -> Unit): TextView = TextView(this).apply {
@@ -2118,7 +2137,7 @@ class MainActivity : AppCompatActivity() {
             Color.parseColor("#33000000"), Color.parseColor("#66FFFFFF"), true, 0
         )
         setOnClickListener { Clicks.tick(this@MainActivity); a() }
-    }.also { it.layoutParams = LinearLayout.LayoutParams(0, dp(28), 1f).apply { setMargins(dp(2), 0, dp(2), 0) } }
+    }
 
     /** صف واحد أفقي: كل قناة شريحة صغيرة برقمها واسمها، وتنضغط تشغّل. */
     inner class StripAdapter : RecyclerView.Adapter<StripAdapter.VH>() {

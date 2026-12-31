@@ -118,11 +118,6 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         }
     }
 
-    init {
-        setBackgroundColor(hex("#0B0B10"))
-        build()
-    }
-
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
     private fun dpf(v: Int) = v * resources.displayMetrics.density
 
@@ -514,5 +509,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             postDelayed({ refreshNow() }, 1500)
             host.onChannelKey()
         }
+    }
+
+    // البناء في الآخر بعد ما كل الخصائص اتظبطت: أي مفتاح بيقرأ من قائمة أو عدّاد
+    // كان ممكن يلاقيها null لو البناء اتنفذ قبل تعريفها (ده سبب كراش زر الألوان).
+    init {
+        setBackgroundColor(hex("#0B0B10"))
+        build()
     }
 }
