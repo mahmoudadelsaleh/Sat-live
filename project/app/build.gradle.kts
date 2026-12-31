@@ -16,6 +16,21 @@ android {
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
+    // مسارين: نسخة ثابتة هي اللي بيستخدمها، ونسخة تجريبية بتتثبت جنبها
+    // بنفس الكود بالظبط، الفرق الوحيد الباكدج والاسم الظاهر.
+    flavorDimensions += "track"
+    productFlavors {
+        create("stable") {
+            dimension = "track"
+            resValue("string", "app_name", "سات لايف 2")
+        }
+        create("trial") {
+            dimension = "track"
+            applicationIdSuffix = ".trial"
+            resValue("string", "app_name", "سات لايف 2 تجريبي")
+        }
+    }
+
     buildTypes {
         release { isMinifyEnabled = false }
     }

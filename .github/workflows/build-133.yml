@@ -43,11 +43,24 @@ jobs:
         working-directory: project
         run: gradle assembleDebug --no-daemon --stacktrace
 
+      - name: Name APKs
+        run: |
+          set -e
+          D=project/app/build/outputs/apk
+          OUT=project/app/build/named
+          mkdir -p "$OUT"
+          for fl in stable trial; do
+            SRC=$(find "$D/$fl" -name '*.apk' | head -1)
+            if [ -z "$SRC" ]; then echo "no apk for $fl"; exit 1; fi
+            cp "$SRC" "$OUT/SatLive2-$fl-APK-${{ github.run_number }}.apk"
+            ls -l "$OUT/SatLive2-$fl-APK-${{ github.run_number }}.apk"
+          done
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: SatLive-${{ steps.ver.outputs.v }}-APK-${{ github.run_number }}
-          path: project/app/build/outputs/apk/debug/*.apk
+          path: project/app/build/named/*.apk
           if-no-files-found: error
 
       - name: Upload build reports on failure
