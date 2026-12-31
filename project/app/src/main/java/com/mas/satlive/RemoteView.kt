@@ -171,12 +171,14 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             layoutDirection = View.LAYOUT_DIRECTION_RTL
             setPadding(dp(6), dp(6), dp(6), dp(6))
         }
-        root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, 1.75f))
+        // الريموت المرسوم في حاوية، واللمبة في نص حافته العليا بين زر الإغلاق والكتم
+        val remoteHost = FrameLayout(act)
+        remoteHost.addView(buildRemote(), FrameLayout.LayoutParams(MATCH, MATCH))
+        lamp = IrLampView(act).apply { lampColor = AMBER }
+        remoteHost.addView(lamp, FrameLayout.LayoutParams(dp(90), dp(26), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
+        root.addView(remoteHost, LinearLayout.LayoutParams(0, MATCH, 1.75f))
         root.addView(buildSide(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
-        // لمبة الريموت: خضراء وقت الإرسال، حمراء لما مفيش اتصال، صفراء استعداد
-        lamp = IrLampView(act).apply { lampColor = AMBER }
-        addView(lamp, FrameLayout.LayoutParams(dp(64), dp(30), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(1) })
         mountList()
         applyCurrent(lastCur)
     }
@@ -230,16 +232,23 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private val colourHex = listOf("#D93232", "#2FAE4B", "#E9C61E", "#2C70DA")
     private var colourIdx = 0
 
-    private fun colourKey(): TextView = TextView(act).apply {
+    /** الأربعة أزرار زي الريموت الأصلي: أحمر، أخضر، أصفر، أزرق — كل واحد بوظيفته. */
+    private fun colourKey(i: Int): TextView = TextView(act).apply {
         text = ""; gravity = Gravity.CENTER
-        background = keyBg(hex(colourHex[colourIdx]), 40)
+        background = keyBg(hex(colourHex[i]), 40)
         isClickable = true
         setOnClickListener {
             performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
-            send(colourKeys[colourIdx])
-            colourIdx = (colourIdx + 1) % colourKeys.size
-            background = keyBg(hex(colourHex[colourIdx]), 40)
+            send(colourKeys[i])
         }
+    }
+
+    /** زر الطاقة برمز مرسوم، لأن ⏻ بيطلع مربع فاضي على سامسونج. */
+    private fun powerKey(): FrameLayout = FrameLayout(act).apply {
+        background = keyBg(hex("#D32020"), 40)
+        isClickable = true
+        addView(PowerIconView(act, Color.WHITE), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        attach(this, "power", false)
     }
 
     private fun buildRemote(): View {
@@ -250,42 +259,64 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             background = grad(t.bodyTop, t.bodyBottom, t.stroke, false, 26)
             setPadding(dp(4), dp(6), dp(4), dp(6))
         }
-        fun rowOf(weight: Float, vararg cells: Pair<View, Float>) {
-            val r = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+        /** إطار خفيف حوالين أي كتلة عشان المجموعات تبان منفصلة. */
+        fun boxed(weight: Float, inner: View) {
+            val box = FrameLayout(act).apply {
+                background = grad(hex("#1B1C2B"), hex("#12131F"), hex("#33354E"), false, 18)
+                setPadding(dp(2), dp(2), dp(2), dp(2))
+                addView(inner, FrameLayout.LayoutParams(MATCH, MATCH))
+            }
+            body.addView(box, LinearLayout.LayoutParams(MATCH, 0, weight).apply { topMargin = dp(3) })
+        }
+
+        /** مجموعة أزرار في إطار خفيف: كل كتلة (طاقة/نقل/اتجاهات/أرقام) بتبان لوحدها. */
+        fun group(weight: Float, vararg cells: Pair<View, Float>) {
+            val r = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER }
             for ((v, w) in cells) {
                 r.addView(v, LinearLayout.LayoutParams(0, MATCH, w).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
             }
-            body.addView(r, LinearLayout.LayoutParams(MATCH, 0, weight))
+            boxed(weight, r)
         }
-        fun eq(weight: Float, vararg views: View) = rowOf(weight, *views.map { it to 1f }.toTypedArray())
 
-        // طاقة | الاسم | كتم
-        rowOf(
-            1.0f,
-            key("⏻", "power", hex("#D32020"), size = 16f) to 1f,
+        fun eqGroup(weight: Float, vararg views: View) =
+            group(weight, *views.map { it to 1f }.toTypedArray())
+
+        // ١) الطاقة | عجلة الثيمات | الكتم
+        group(
+            1.05f,
+            powerKey() to 1f,
             circle(ColourWheelView(act, REMOTE_THEMES.map { it.accent }, { i ->
                 h.post {
                     store.remoteTheme = i
                     theme = REMOTE_THEMES[i]
                     build()
                 }
-            }).apply { selected = store.remoteTheme }) to 1.6f,
+            }).apply { selected = store.remoteTheme }) to 1.5f,
             key("MUTE", "mute", size = 9f) to 1f
         )
-        // الألوان
-        // زر ألوان واحد: كل ضغطة بلون من الألوان الأربعة اللي كانت موجودة
-        eq(0.8f, colourKey())
-        eq(0.8f,
-            key("◀◀", "rewind", size = 10f), key("▶▶", "fast_forward", size = 10f),
-            key("|◀◀", "previous", size = 9f), key("▶▶|", "next", size = 9f))
-        eq(0.8f,
-            key("▶", "play", size = 11f), key("❚❚", "pause", size = 9f),
-            key("■", "stop", size = 11f), key("SAT", "sat", size = 9f))
-        eq(0.8f,
-            key("SUBTITLE", "subtitle", size = 6f), key("TEXT", "text", size = 8f),
-            key("RECALL", "recall", size = 7f), key("AUDIO", "audio", size = 7f))
 
-        // لوحة الاتجاهات 3×3
+        // ٢) الألوان الأربعة زي الريموت الأصلي
+        eqGroup(0.62f, colourKey(0), colourKey(1), colourKey(2), colourKey(3))
+
+        // ٣) النقل — كتلة واحدة
+        eqGroup(0.8f,
+            key("|◀◀", "previous", size = 10f),
+            key("◀◀", "rewind", size = 11f),
+            key("▶", "play", size = 11f),
+            key("❚❚", "pause", size = 10f),
+            key("▶▶", "fast_forward", size = 11f),
+            key("▶▶|", "next", size = 10f),
+            key("■", "stop", size = 11f))
+
+        // ٤) النصوص والصوت — أصغر وأهدى من أزرار التشغيل
+        group(0.55f,
+            key("SUBTITLE", "subtitle", size = 6f) to 1f,
+            key("TEXT", "text", size = 7f) to 1f,
+            key("AUDIO", "audio", size = 7f) to 1f,
+            key("RECALL", "recall", size = 6f) to 1f,
+            key("SAT", "sat", size = 7f) to 1f)
+
+        // ٥) لوحة الاتجاهات 3×3
         val grid = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
         fun grow(weight: Float, a: View, b: View, c: View) {
             val r = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
@@ -294,16 +325,16 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             r.addView(c, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
             grid.addView(r, LinearLayout.LayoutParams(MATCH, 0, weight))
         }
-        grow(1f, circle(key("EPG", "epg", size = 7f, radius = 200)),
-            key("▲", "up", size = 14f, repeat = true), circle(key("i", "info", size = 13f, radius = 200)))
-        grow(1.3f, key("◀", "left", size = 14f, repeat = true),
+        grow(1f, circle(key("EPG", "epg", size = 6f, radius = 200)),
+            key("▲", "up", size = 14f, repeat = true), circle(key("i", "info", size = 9f, radius = 200)))
+        grow(1f, key("◀", "left", size = 14f, repeat = true),
             circle(key("OK", "enter", shade(t.key, 0.8f), size = 14f, radius = 200)),
             key("▶", "right", size = 14f, repeat = true))
         grow(1f, circle(key("MENU", "menu", size = 6f, radius = 200)),
             key("▼", "down", size = 14f, repeat = true), circle(key("EXIT", "exit", size = 6f, radius = 200)))
-        body.addView(grid, LinearLayout.LayoutParams(MATCH, 0, 4.2f))
+        boxed(3.5f, grid)
 
-        // VOL | FAV-REC | PAGE
+        // ٦) الصوت | المفضلة والتسجيل | الصفحات
         val mid = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
         mid.addView(rocker("VOL", "volumn_up", "volumn_down"),
             LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) })
@@ -313,14 +344,21 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         mid.addView(ctr, LinearLayout.LayoutParams(0, MATCH, 1f))
         mid.addView(rocker("PAGE", "pageup", "pagedown"),
             LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(4), dp(2), dp(4), dp(2)) })
-        body.addView(mid, LinearLayout.LayoutParams(MATCH, 0, 2.7f))
+        boxed(2.4f, mid)
 
-        // الأرقام
-        val d = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
-        for (r in listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9))) {
-            eq(0.85f, *r.map { key("$it", d[it], size = 14f) }.toTypedArray())
+        // ٧) الأرقام — لوحة واحدة مترابطة
+        val pad = LinearLayout(act).apply { orientation = LinearLayout.VERTICAL }
+        fun padRow(vararg views: View) {
+            val r = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL }
+            for (v in views) r.addView(v, LinearLayout.LayoutParams(0, MATCH, 1f).apply { setMargins(dp(2), dp(2), dp(2), dp(2)) })
+            pad.addView(r, LinearLayout.LayoutParams(MATCH, 0, 1f))
         }
-        eq(0.85f, key("L/M", "mixer", size = 8f), key("0", "zero", size = 14f), key("TV/RADIO", "tv_radio", size = 6f))
+        val d = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine")
+        padRow(key("1", d[1], size = 15f), key("2", d[2], size = 15f), key("3", d[3], size = 15f))
+        padRow(key("4", d[4], size = 15f), key("5", d[5], size = 15f), key("6", d[6], size = 15f))
+        padRow(key("7", d[7], size = 15f), key("8", d[8], size = 15f), key("9", d[9], size = 15f))
+        padRow(key("L/M", "mixer", size = 8f), key("0", d[0], size = 15f), key("TV/RADIO", "tv_radio", size = 6f))
+        boxed(3.0f, pad)
 
         return body
     }

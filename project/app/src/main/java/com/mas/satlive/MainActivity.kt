@@ -203,7 +203,11 @@ class Store(ctx: Context) {
                     )
                 }
             }
-            return if (l.isEmpty()) (1..7).map { Channel(it, "CHANNEL$it") } else l
+            if (l.isNotEmpty()) return l
+            // مفيش قنوات محفوظة: مفيش أي قناة وهمية. البديل الوحيد قناة واحدة
+            // لكل نوع على البث الرئيسي (ip:port/live)، وبتظهر بس لما يكون الرسيفر معروف.
+            if (host.isBlank()) return emptyList()
+            return listOf(Channel(0, "البث الرئيسي"), Channel(0, "الراديو الرئيسي", radio = true))
         }
         set(v) {
             ps("channels", v.joinToString("\n") {
@@ -523,9 +527,7 @@ class MainActivity : AppCompatActivity() {
         }
         header.addView(gateNotice)
         header.addView(hbtn("⛶", 22f, Color.WHITE) { cycleVideoStage() })
-        header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
-        header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
         root.addView(videoBox, LinearLayout.LayoutParams(MATCH, if (store.videoStage == 1) 0 else dp(200), if (store.videoStage == 1) 1f else 0f))
 
         // لوحة التحكم
@@ -641,6 +643,8 @@ class MainActivity : AppCompatActivity() {
         val quickBar = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         quickBar.addView(qbtn("📺") { toggleList(0) })
         quickBar.addView(qbtn("📻") { toggleList(1) })
+        quickBar.addView(qbtn("🔄") { cycleVideoRot() })
+        quickBar.addView(qbtn("🔒") { cycleOrientLegacy() })
         quickBar.addView(qbtn("⧉") { enterPip() })
         quickBarView = quickBar
         videoBox.addView(quickBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START).apply { setMargins(dp(6), dp(6), 0, 0) })
@@ -1243,7 +1247,7 @@ class MainActivity : AppCompatActivity() {
     private fun applyVideoSize() {
         if (fullscreen) return
         val lp = videoBox.layoutParams as? LinearLayout.LayoutParams ?: return
-        val big = !gateChrome && store.videoStage == 1
+        val big = !gateChrome && (store.videoStage == 1 || currentPage == 1)
         if (big) { lp.height = 0; lp.weight = 1f } else { lp.height = dp(200); lp.weight = 0f }
         videoBox.layoutParams = lp
     }
@@ -1270,9 +1274,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         when (store.orientMode) {
-            1 -> { /* ملء الشاشة اتشال: التكبير بقى للمشغّل بس */ }
+            1 -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
             2 -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-            else -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED }
+            else -> { if (fullscreen) exitVideoFullscreen(); requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE }
         }
     }
 
@@ -1413,6 +1417,13 @@ class MainActivity : AppCompatActivity() {
                 toast("تم الحفظ ✓")
             }
         }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(16) })
+        // آخر زر من تحت: إغلاق البرنامج
+        col.addView(MaterialButton(this).apply {
+            text = "إغلاق البرنامج"
+            setBackgroundColor(Color.parseColor("#B3261E"))
+            setTextColor(Color.WHITE)
+            setOnClickListener { Clicks.tick(this@MainActivity); confirmExit() }
+        }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(28) })
         return ScrollView(this).apply {
             setBackgroundColor(Color.parseColor("#0F0E2A"))
             addView(col)
