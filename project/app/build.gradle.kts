@@ -13,22 +13,15 @@ android {
         targetSdk = 34
         versionCode = 301
         versionName = "1.4.0"
-        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
-    }
-
-    // مسارين: نسخة ثابتة هي اللي بيستخدمها، ونسخة تجريبية بتتثبت جنبها
-    // بنفس الكود بالظبط، الفرق الوحيد الباكدج والاسم الظاهر.
-    flavorDimensions += "track"
-    productFlavors {
-        create("stable") {
-            dimension = "track"
+        // كل بناء بياخد باكدج واسم ظاهر برقمه، عشان كل النسخ تفضل متثبتة جنب بعض
+        val no = (project.findProperty("buildNo") as String?)?.trim().orEmpty()
+        if (no.isNotEmpty()) {
+            applicationIdSuffix = ".b$no"
+            resValue("string", "app_name", "سات لايف 2 · $no")
+        } else {
             resValue("string", "app_name", "سات لايف 2")
         }
-        create("trial") {
-            dimension = "track"
-            applicationIdSuffix = ".trial"
-            resValue("string", "app_name", "سات لايف 2 تجريبي")
-        }
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 
     buildTypes {

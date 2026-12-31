@@ -41,20 +41,17 @@ jobs:
 
       - name: Build debug APK
         working-directory: project
-        run: gradle assembleDebug --no-daemon --stacktrace
+        run: gradle assembleDebug --no-daemon --stacktrace -PbuildNo=${{ github.run_number }}
 
-      - name: Name APKs
+      - name: Name APK
         run: |
           set -e
-          D=project/app/build/outputs/apk
           OUT=project/app/build/named
           mkdir -p "$OUT"
-          for fl in stable trial; do
-            SRC=$(find "$D/$fl" -name '*.apk' | head -1)
-            if [ -z "$SRC" ]; then echo "no apk for $fl"; exit 1; fi
-            cp "$SRC" "$OUT/SatLive2-$fl-APK-${{ github.run_number }}.apk"
-            ls -l "$OUT/SatLive2-$fl-APK-${{ github.run_number }}.apk"
-          done
+          SRC=$(find project/app/build/outputs/apk -name '*.apk' | head -1)
+          if [ -z "$SRC" ]; then echo "no apk"; exit 1; fi
+          cp "$SRC" "$OUT/SatLive2-APK-${{ github.run_number }}.apk"
+          ls -l "$OUT/SatLive2-APK-${{ github.run_number }}.apk"
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
