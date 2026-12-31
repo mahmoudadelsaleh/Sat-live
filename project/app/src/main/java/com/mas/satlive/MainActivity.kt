@@ -2071,6 +2071,16 @@ class MainActivity : AppCompatActivity() {
      * فوق: أيقونات القنوات مفرودة، وتحت: صف صغير بأدوات البث (بفر، لقطة، تسجيل فيديو، تسجيل صوت).
      */
     private fun refreshStrip(list: List<Channel>) {
+        // حارس: أي عطل في الشريط بيخفيه ويسيب التطبيق فاتح، مش بيوقّعه
+        try {
+            buildStrip(list)
+        } catch (e: Throwable) {
+            try { if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE } catch (t: Throwable) { }
+        }
+    }
+
+    private fun buildStrip(list: List<Channel>) {
+        if (!::stripRow.isInitialized || !::toolRow.isInitialized) return
         stripRow.removeAllViews()
         val max = 12
         for (c in list.take(max)) {
