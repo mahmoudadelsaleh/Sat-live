@@ -605,29 +605,8 @@ class MainActivity : AppCompatActivity() {
 
         // كل أزرار المشاهدة اتلمّت في أيقونة واحدة على الفيديو (☰)، فمفيش شريط تحت الفيديو
 
-        // شريط القنوات على مشغل الفيديو: صف واحد على الحافة العريضة، بيختفي لوحده
-        adapter = ChannelAdapter()
-        remoteAdapter = ChannelAdapter()
-        stripRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        toolRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-        }
-        listOverlay = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.TRANSPARENT)
-            visibility = View.GONE
-            addView(stripRow, LinearLayout.LayoutParams(MATCH, WRAP))
-            addView(toolRow, LinearLayout.LayoutParams(WRAP, WRAP).apply {
-                gravity = Gravity.CENTER_HORIZONTAL
-                topMargin = dp(5)
-                bottomMargin = dp(6)
-            })
-        }
-        videoBox.addView(listOverlay, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM))
+        // (نسخة بدون شريط على الفيديو — للاختبار فقط)
+
 
         fun qbtn(t: String, a: () -> Unit): TextView = TextView(this).apply {
             text = t; textSize = 18f; setTextColor(Color.WHITE)
@@ -1638,6 +1617,7 @@ class MainActivity : AppCompatActivity() {
     /** يفتح قائمة القنوات أو المحطات فوق الفيديو، وضغطة تانية تقفلها. */
     private fun toggleList(kind: Int) {
         if (licGate?.watchBlocked == true) { showGateNotice(); return }
+        if (!::listOverlay.isInitialized) return   // مفيش شريط في النسخة دي
         if (kind == 1 && store.channels.none { it.radio }) { askRadio(); return }
         if (listOverlay.visibility == View.VISIBLE && listKind == kind) { hideList(); return }
         listKind = kind
@@ -1967,7 +1947,7 @@ class MainActivity : AppCompatActivity() {
             .setView(e)
             .setPositiveButton("بحث") { _, _ ->
                 filter = e.text.toString()
-                listOverlay.visibility = View.VISIBLE
+                if (::listOverlay.isInitialized) listOverlay.visibility = View.VISIBLE
                 refreshList()
             }
             .setNegativeButton("مسح") { _, _ -> filter = ""; refreshList() }
@@ -2066,77 +2046,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * شريطين على حافة الفيديو، شفافين وبيتلموا مع بعض بضغطة أو بعد ثانيتين:
-     * فوق: أيقونات القنوات مفرودة، وتحت: صف صغير بأدوات البث (بفر، لقطة، تسجيل فيديو، تسجيل صوت).
-     */
+    /** الشريط مش موجود في النسخة دي، فمفيش حاجة تتبني. */
     private fun refreshStrip(list: List<Channel>) {
-        // حارس: أي عطل في الشريط بيخفيه ويسيب التطبيق فاتح، مش بيوقّعه
-        try {
-            buildStrip(list)
-        } catch (e: Throwable) {
-            try { if (::listOverlay.isInitialized) listOverlay.visibility = View.GONE } catch (t: Throwable) { }
-        }
-    }
-
-    private fun buildStrip(list: List<Channel>) {
-        if (!::stripRow.isInitialized || !::toolRow.isInitialized) return
-        stripRow.removeAllViews()
-        val max = 12
-        for (c in list.take(max)) {
-            val cell = TextView(this).apply {
-                text = if (c.idx == 0) "●" else if (c.radio) "📻" else c.idx.toString()
-                textSize = 11f
-                setTextColor(if (c.idx == current?.idx) Color.parseColor("#FF9800") else Color.WHITE)
-                gravity = Gravity.CENTER
-                maxLines = 1
-                background = UiKit.grad(
-                    this@MainActivity, Color.parseColor("#55000000"), Color.parseColor("#33000000"),
-                    Color.parseColor("#66FFFFFF"), true, 0
-                )
-                setOnClickListener { Clicks.tick(this@MainActivity); hideList(); play(c, true) }
-            }
-            stripRow.addView(cell, LinearLayout.LayoutParams(0, dp(26), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        }
-        if (list.size > max) {
-            stripRow.addView(TextView(this).apply {
-                text = "+${list.size - max}"
-                textSize = 10f; setTextColor(Color.parseColor("#CFD0DA")); gravity = Gravity.CENTER
-            }, LinearLayout.LayoutParams(0, dp(26), 0.8f))
-        }
-
-        toolRow.removeAllViews()
-        val cell = LinearLayout.LayoutParams(dp(46), dp(26)).apply { setMargins(dp(3), 0, dp(3), 0) }
-
-        toolRow.addView(stripIcon("🎚", false) {
-            bumpBuffer()
-            toast("تأخير البث: ${store.delaySec} ث")
-        }.apply {
-            setOnLongClickListener { resetBuffer(); toast("تأخير البث: ${store.delaySec} ث"); true }
-        }, cell)
-
-        toolRow.addView(stripIcon("📷", false) { startCapture(CaptureService.ACTION_SHOT) }, cell)
-
-        val recVideo = CaptureService.recordingVideo
-        toolRow.addView(stripIcon("⏺", recVideo) {
-            startCapture(if (recVideo) CaptureService.ACTION_STOP else CaptureService.ACTION_REC_VIDEO)
-        }, cell)
-
-        val recAudio = CaptureService.recordingAudio
-        toolRow.addView(stripIcon("🎙", recAudio) {
-            startCapture(if (recAudio) CaptureService.ACTION_STOP else CaptureService.ACTION_REC_AUDIO)
-        }, cell)
-    }
-
-    private fun stripIcon(t: String, active: Boolean, a: () -> Unit): TextView = TextView(this).apply {
-        text = t; textSize = 12f; gravity = Gravity.CENTER
-        setTextColor(if (active) Color.parseColor("#FF5252") else Color.WHITE)
-        background = UiKit.grad(
-            this@MainActivity,
-            if (active) Color.parseColor("#66FF5252") else Color.parseColor("#66000000"),
-            Color.parseColor("#33000000"), Color.parseColor("#66FFFFFF"), true, 0
-        )
-        setOnClickListener { Clicks.tick(this@MainActivity); a() }
     }
 
     /** صف واحد أفقي: كل قناة شريحة صغيرة برقمها واسمها، وتنضغط تشغّل. */
