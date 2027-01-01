@@ -173,13 +173,14 @@ object License {
     private fun extUntil(ctx: Context): Long {
         val p = prefs(ctx)
         var ext = p.getLong("extUntil", 0L)
-        if (ext == 0L) {
-            // ترحيل: كود تمديد اتحفظ قبل تحديث التمديد التراكمي
+        if (!p.getBoolean("extChecked", false)) {
+            // ترحيل مرة واحدة: كود تمديد اتحفظ قبل التحديث التراكمي
             val r = p.getString("code", null)?.let { parse(ctx, it).first }
             if (r != null && r.plan == PLAN_EXTEND && r.days > 0) {
-                ext = EPOCH_MS + (r.issued.toLong() + r.days) * DAY
+                ext = maxOf(ext, EPOCH_MS + (r.issued.toLong() + r.days) * DAY)
                 p.edit().putLong("extUntil", ext).apply()
             }
+            p.edit().putBoolean("extChecked", true).apply()
         }
         return ext
     }
