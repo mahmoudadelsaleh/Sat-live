@@ -15,7 +15,8 @@ class ChannelAdapter(
     private val onClick: (Int) -> Unit,
     private val onLong: (Int) -> Unit,
     private val isFav: ((Channel) -> Boolean)? = null,
-    private val onFav: ((Int) -> Unit)? = null
+    private val onFav: ((Int) -> Unit)? = null,
+    private val isLocked: ((Channel) -> Boolean)? = null
 ) : RecyclerView.Adapter<ChannelAdapter.VH>() {
 
     var items: List<Channel> = emptyList()
@@ -85,7 +86,8 @@ class ChannelAdapter(
     override fun onBindViewHolder(h: VH, position: Int) {
         val c = items[position]
         h.num.text = if (c.num > 0) c.num.toString() else (position + 1).toString()
-        h.name.text = c.name
+        val lockMark = isLocked != null && isLocked(c)
+        h.name.text = if (lockMark) "🔒 " + c.name else c.name
         h.group.text = c.group
         h.group.visibility = if (c.group.isBlank()) View.GONE else View.VISIBLE
         h.row.background = if (position == current) Ui.round(ctx, Ui.CARD2, Ui.ACCENT, 14, 2)

@@ -338,28 +338,42 @@ class ReceiverPage(
         rv.layoutManager = LinearLayoutManager(act)
         val ad = ChannelAdapter(
             act,
-            { pos -> onPlay(ad.items, pos, "قنوات الرسيفر") },
+            { pos -> onPlay((rv.adapter as ChannelAdapter).items, pos, "قنوات الرسيفر") },
             { pos ->
-                val c = ad.items.getOrNull(pos)
+                val a = rv.adapter as ChannelAdapter
+                val items = a.items
+                val c = items.getOrNull(pos)
                 if (c != null) {
-                    AlertDialog.Builder(act).setTitle(c.name).setMessage(c.url)
-                        .setPositiveButton("تشغيل") { _, _ -> onPlay(ad.items, pos, "قنوات الرسيفر") }
-                        .setNeutralButton("نسخ الرابط") { _, _ ->
-                            val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            cm.setPrimaryClip(ClipData.newPlainText("url", c.url))
+                    val key = c.key("receiver")
+                    val acts = ArrayList<String>()
+                    acts.add("▶  تشغيل")
+                    acts.add("🔗  نسخ الرابط")
+                    if (prefs.pin.isNotBlank() && !prefs.lockAll) acts.add(if (prefs.isLocked(key)) "🔓  فتح القناة" else "🔒  قفل القناة")
+                    AlertDialog.Builder(act).setTitle(c.name).setItems(acts.toTypedArray()) { _, which ->
+                        when (which) {
+                            0 -> onPlay(items, pos, "قنوات الرسيفر")
+                            1 -> {
+                                val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                cm.setPrimaryClip(ClipData.newPlainText("url", c.url))
+                            }
+                            else -> {
+                                prefs.toggleLock(key)
+                                a.notifyItemChanged(pos)
+                            }
                         }
-                        .setNegativeButton("إغلاق", null).show()
+                    }.setNegativeButton("إغلاق", null).show()
                 }
             },
             { c -> prefs.isFav(c.key("receiver")) },
             { pos ->
-                val c = ad.items.getOrNull(pos)
+                val a = rv.adapter as ChannelAdapter
+                val c = a.items.getOrNull(pos)
                 if (c != null) {
                     prefs.toggleFav(c.key("receiver"))
-                    ad.notifyItemChanged(pos)
-                    if (favOnly) ad.items = all.filter { prefs.isFav(it.key("receiver")) }
+                    a.notifyItemChanged(pos)
                 }
-            }
+            },
+            { c -> prefs.isLocked(c.key("receiver")) }
         )
         rv.adapter = ad
         ad.items = all

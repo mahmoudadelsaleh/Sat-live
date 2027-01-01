@@ -106,7 +106,8 @@ class ChannelsPage(
                 { pos -> playAt(pos) },
                 { pos -> infoAt(pos) },
                 { c -> prefs.isFav(c.key(prefs.activeSourceId)) },
-                { pos -> toggleFav(pos) }
+                { pos -> toggleFav(pos) },
+                { c -> prefs.isLocked(c.key(prefs.activeSourceId)) }
             )
             setPadding(0, Ui.dp(act, 8), 0, Ui.dp(act, 16))
             clipToPadding = false
@@ -214,13 +215,26 @@ class ChannelsPage(
 
     private fun infoAt(pos: Int) {
         val c = shown.getOrNull(pos) ?: return
+        val key = c.key(prefs.activeSourceId)
+        val locked = prefs.isLocked(key)
+        val actions = ArrayList<String>()
+        actions.add("▶  تشغيل")
+        actions.add("🔗  نسخ الرابط")
+        if (prefs.pin.isNotBlank() && !prefs.lockAll) actions.add(if (locked) "🔓  فتح القناة" else "🔒  قفل القناة")
         AlertDialog.Builder(act)
             .setTitle(c.name)
-            .setMessage(c.url + (if (c.group.isNotBlank()) "\n\nالمجموعة: " + c.group else ""))
-            .setPositiveButton("تشغيل") { _, _ -> playAt(pos) }
-            .setNeutralButton("نسخ الرابط") { _, _ ->
-                val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("url", c.url))
+            .setItems(actions.toTypedArray()) { _, which ->
+                when (which) {
+                    0 -> playAt(pos)
+                    1 -> {
+                        val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                        cm.setPrimaryClip(ClipData.newPlainText("url", c.url))
+                    }
+                    else -> {
+                        prefs.toggleLock(key)
+                        render()
+                    }
+                }
             }
             .setNegativeButton("إغلاق", null)
             .show()

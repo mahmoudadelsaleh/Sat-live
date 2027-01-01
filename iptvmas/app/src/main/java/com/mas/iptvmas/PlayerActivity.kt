@@ -73,6 +73,7 @@ class PlayerActivity : AppCompatActivity() {
     private var startBright = 0.5f
     private var scaleMode = 0
     private var viewsAttached = false
+    private var pinOk = false
     private var errorCount = 0
     private val handler = Handler(Looper.getMainLooper())
     private val hideTask = Runnable { hideBars() }
@@ -236,10 +237,10 @@ class PlayerActivity : AppCompatActivity() {
                 { pos -> openFromPanel(pos) },
                 { ch -> prefs.isFav(ch.key(Playback.sourceId)) },
                 { pos ->
-                    val ch = adapter.items.getOrNull(pos)
+                    val ch = this@PlayerActivity.adapter.items.getOrNull(pos)
                     if (ch != null) {
                         prefs.toggleFav(ch.key(Playback.sourceId))
-                        adapter.notifyItemChanged(pos)
+                        this@PlayerActivity.adapter.notifyItemChanged(pos)
                     }
                 }
             )
@@ -302,6 +303,51 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun play(i: Int) {
+        val c = Playback.list.getOrNull(i) ?: return
+        if (!pinOk && prefs.pin.isNotBlank() && prefs.isLocked(c.key(Playback.sourceId))) {
+            askPin { pinOk = true; startPlay(i) }
+            return
+        }
+        startPlay(i)
+    }
+
+    private fun askPin(onOk: () -> Unit) {
+        val input = EditText(this).apply {
+            inputType = android.text.InputType.TYPE_CLASS_NUMBER or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            setTextColor(Ui.TEXT)
+            setHintTextColor(Ui.DIM)
+            hint = "الرقم السري"
+            textSize = 18f
+            gravity = Gravity.CENTER
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(Ui.dp(this@PlayerActivity, 22), Ui.dp(this@PlayerActivity, 10), Ui.dp(this@PlayerActivity, 22), Ui.dp(this@PlayerActivity, 4))
+        }
+        box.addView(Ui.tv(this, "🔒 القناة مقفولة", 13f, Ui.ACCENT2, true))
+        box.addView(input, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = Ui.dp(this@PlayerActivity, 8) })
+        val dlg = androidx.appcompat.app.AlertDialog.Builder(this)
+            .setView(box)
+            .setPositiveButton("فتح", null)
+            .setNegativeButton("رجوع") { _, _ -> finish() }
+            .setCancelable(false)
+            .create()
+        dlg.setOnShowListener {
+            dlg.getButton(androidx.appcompat.app.AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (input.text.toString().trim() == prefs.pin) {
+                    dlg.dismiss()
+                    onOk()
+                } else {
+                    input.setText("")
+                    input.error = "الرقم غلط"
+                }
+            }
+        }
+        dlg.show()
+    }
+
+    private fun startPlay(i: Int) {
         val c = Playback.list.getOrNull(i) ?: return
         Playback.index = i
         titleTv.text = c.name

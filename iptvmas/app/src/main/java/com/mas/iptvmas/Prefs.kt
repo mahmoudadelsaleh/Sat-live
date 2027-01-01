@@ -179,6 +179,42 @@ class Prefs(ctx: Context) {
 
     fun favCount(): Int = favSet().size
 
+    var pin: String
+        get() = sp.getString("pin", "") ?: ""
+        set(v) {
+            sp.edit().putString("pin", v).apply()
+        }
+
+    var lockAll: Boolean
+        get() = sp.getBoolean("lock_all", false)
+        set(v) {
+            sp.edit().putBoolean("lock_all", v).apply()
+        }
+
+    private fun lockSet(): MutableSet<String> {
+        val out = HashSet<String>()
+        val raw = sp.getString("locked", "") ?: ""
+        for (l in raw.split("\n")) if (l.isNotBlank()) out.add(l)
+        return out
+    }
+
+    fun isLocked(key: String): Boolean = lockAll || lockSet().contains(key)
+
+    fun toggleLock(key: String): Boolean {
+        val s = lockSet()
+        val now = if (s.contains(key)) {
+            s.remove(key)
+            false
+        } else {
+            s.add(key)
+            true
+        }
+        sp.edit().putString("locked", s.joinToString("\n")).apply()
+        return now
+    }
+
+    fun lockedCount(): Int = lockSet().size
+
     fun exportsDir(): File = File(app.filesDir, "exports").apply { if (!exists()) mkdirs() }
 
     var exports: List<Export>

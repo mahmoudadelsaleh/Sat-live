@@ -63,8 +63,8 @@ class MainActivity : AppCompatActivity() {
         sourcesPage = SourcesPage(this, prefs,
             { channelsPage.reload() },
             { name, url -> openPlayer(listOf(Channel(name, url)), 0, name, "") })
-        val receiverPage = ReceiverPage(this, prefs) { list, index, title -> openPlayer(list, index, title, "") }
-        val aboutPage = AboutPage(this)
+        val receiverPage = ReceiverPage(this, prefs) { list, index, title -> openPlayer(list, index, title, "receiver") }
+        val aboutPage = AboutPage(this, prefs)
 
         pager = SimplePager(this, listOf(channelsPage, sourcesPage, receiverPage, aboutPage))
         root.addView(pager, LinearLayout.LayoutParams(MATCH, 0, 1f))
