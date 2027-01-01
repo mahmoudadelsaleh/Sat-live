@@ -763,7 +763,7 @@ class MainActivity : AppCompatActivity() {
         tabViews.add(tabView)
         tabViews.add(tabOf("IPTV", 2))
         tabViews.add(tabOf("التفعيل", 3))
-        tabViews.add(tabOf("ريمونتات", 4))
+        tabViews.add(tabOf("ريموتات", 4))
         for (t in tabViews) tabs.addView(t)
         val tabScroll = android.widget.HorizontalScrollView(this).apply {
             isHorizontalScrollBarEnabled = false
@@ -1102,7 +1102,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** تبويب الريمونتات الإضافية: كل واحد يفتح شاشته. */
+    /** تبويب الريموتات الإضافية: كل واحد يفتح شاشته. */
     private fun buildRemotesPage(): ScrollView {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -1110,7 +1110,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(14), dp(16), dp(24))
         }
         col.addView(TextView(this).apply {
-            text = "الريمونتات الإضافية"; textSize = 18f; setTextColor(Color.WHITE)
+            text = "الريموتات الإضافية"; textSize = 18f; setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
         })
         fun item(label: String, hint: String, run: () -> Unit) {
