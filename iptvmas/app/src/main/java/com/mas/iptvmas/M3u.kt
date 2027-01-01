@@ -66,9 +66,10 @@ object M3u {
 
     /** يغيّر الآيبي (والبورت) في كل روابط الملف ويعيد كتابته. */
     fun rewriteHost(text: String, host: String, port: Int): String {
-        val re = Regex("(?i)http://[^/\\s]+")
         val to = "http://" + host + ":" + port
-        return re.replace(text, to)
+        var out = Regex("(?i)http://[^/\\s]+").replace(text, to)
+        out = Regex("(?m)^#\\s*الرسيفر:.*$").replace(out, "# الرسيفر: " + host + ":" + port)
+        return out
     }
 
     private val supDigits = arrayOf("⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹")
