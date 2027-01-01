@@ -361,7 +361,7 @@ private fun GeneratorScreen() {
             CardBox {
                 Text("كود الجهاز", color = Amber, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 Text(
-                    "من شاشة التفعيل في تطبيق سات لايف",
+                    "من شاشة التفعيل في تطبيق SATipMAS",
                     color = Muted,
                     fontSize = 11.5.sp,
                     modifier = Modifier.padding(top = 2.dp)
@@ -469,7 +469,11 @@ private fun GeneratorScreen() {
                     }
                     Surface(color = CardBg2, shape = RoundedCornerShape(9.dp)) {
                         Text(
-                            text = if (plan.days == 0) "دائم" else plan.days.toString() + " يوم",
+                            text = when {
+                                plan.days == 0 -> "دائم"
+                                customDays && daysText.isNotEmpty() -> daysText + " يوم"
+                                else -> plan.days.toString() + " يوم"
+                            },
                             color = Amber,
                             fontSize = 13.sp,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
