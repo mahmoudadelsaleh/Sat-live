@@ -57,4 +57,5 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     // لو فشل تحميل هذا الإصدار جرّب 3.5.1
     implementation("org.videolan.android:libvlc-all:3.6.0")
+    testImplementation("junit:junit:4.13.2")
 }

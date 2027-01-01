@@ -98,7 +98,10 @@ class Store(ctx: Context) {
         set(v) { ps("pass", v) }
     var bufferMs: Int
         get() = i("buf", 1500)
-        set(v) { pi("buf", v) }
+        set(v) { pi("buf", v.coerceIn(300, 30000)) }
+    var liveMs: Int
+        get() = i("livems", 1200)
+        set(v) { pi("livems", v.coerceIn(300, 30000)) }
     var thresholdKbps: Int
         get() = i("thr", 3500)
         set(v) { pi("thr", v) }
@@ -343,6 +346,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var levelBar: ProgressBar
     private lateinit var radioMicHint: TextView
     private lateinit var radioName: TextView
+    private lateinit var playerPanel: LinearLayout
+    private lateinit var cacheLbl: TextView
+    private lateinit var liveLbl: TextView
+    private lateinit var clockLbl: TextView
+    private lateinit var decodeLbl: TextView
     private val audioTap = AudioTap()
     private var micAsked = false
 
@@ -573,6 +581,10 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(icoBuf, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("⛶", 17f) { cycleScale() }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("◈", 17f) { visualizer.cycleShape(); toast("المؤشر: " + visualizer.shapeName) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("⚙", 17f) {
+            playerPanel.visibility = if (playerPanel.visibility == View.VISIBLE) View.GONE else View.VISIBLE
+            refreshPlayerPanel()
+        }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(icoLock, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("✕", 17f) { pager.currentItem = 0 }, LinearLayout.LayoutParams(WRAP, WRAP))
         videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
@@ -637,6 +649,88 @@ class MainActivity : AppCompatActivity() {
         sideCol.addView(panelList, LinearLayout.LayoutParams(MATCH, 0, 1f))
         sidePanel.addView(sideCol, FrameLayout.LayoutParams(MATCH, MATCH))
         videoBox.addView(sidePanel, FrameLayout.LayoutParams(WRAP, MATCH, Gravity.END))
+
+        // ⚙ إعدادات التشغيل: كاشينج وتأخير وفك ترميز — للمشغل فقط
+        playerPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#F2101024"), Color.parseColor("#F20B0A1F"), Color.parseColor("#66FFB74D"), false, 18)
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            visibility = View.GONE
+        }
+        fun prow(label: String, minus: () -> Unit, plus: () -> Unit): Pair<LinearLayout, TextView> {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            val t = TextView(this).apply { text = label; textSize = 12f; setTextColor(Color.WHITE) }
+            r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+            val m = TextView(this).apply {
+                text = "−"; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+                background = UiKit.keyBg(this@MainActivity, Color.parseColor("#3A3D5C"), Color.parseColor("#FF9800"), false, 30)
+                setOnClickListener { minus() }
+            }
+            val p = TextView(this).apply {
+                text = "+"; textSize = 18f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+                setPadding(dp(10), dp(2), dp(10), dp(2))
+                background = UiKit.keyBg(this@MainActivity, Color.parseColor("#3A3D5C"), Color.parseColor("#FF9800"), false, 30)
+                setOnClickListener { plus() }
+            }
+            r.addView(m, LinearLayout.LayoutParams(dp(40), dp(34)))
+            r.addView(p, LinearLayout.LayoutParams(dp(40), dp(34)).apply { marginStart = dp(6) })
+            return r to t
+        }
+        playerPanel.addView(TextView(this).apply {
+            text = "إعدادات التشغيل"; textSize = 15f; setTextColor(Color.WHITE); typeface = Typeface.DEFAULT_BOLD
+        })
+        playerPanel.addView(TextView(this).apply {
+            text = "الكاشينج والتأخير بيتطبقوا على القناة الحالية أول ما تدوس «تطبيق»."
+            textSize = 10f; setTextColor(Color.GRAY); setPadding(0, dp(4), 0, dp(8))
+        })
+        val cr = prow("الكاشينج", { store.bufferMs = store.bufferMs - 250; refreshPlayerPanel() },
+            { store.bufferMs = store.bufferMs + 250; refreshPlayerPanel() })
+        cacheLbl = cr.second
+        playerPanel.addView(cr.first, LinearLayout.LayoutParams(MATCH, WRAP))
+        val lr = prow("تأخير البث", { store.liveMs = store.liveMs - 250; refreshPlayerPanel() },
+            { store.liveMs = store.liveMs + 250; refreshPlayerPanel() })
+        liveLbl = lr.second
+        playerPanel.addView(lr.first, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(6) })
+        clockLbl = TextView(this).apply {
+            textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = UiKit.keyBg(this@MainActivity, Color.parseColor("#34364F"), Color.parseColor("#FF9800"), false, 30)
+            setOnClickListener { store.clockFix = !store.clockFix; refreshPlayerPanel() }
+        }
+        playerPanel.addView(clockLbl, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) })
+        decodeLbl = TextView(this).apply {
+            textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(8), dp(8), dp(8))
+            background = UiKit.keyBg(this@MainActivity, Color.parseColor("#34364F"), Color.parseColor("#FF9800"), false, 30)
+            setOnClickListener { store.swDecode = !store.swDecode; refreshPlayerPanel() }
+        }
+        playerPanel.addView(decodeLbl, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(8) })
+        val pActions = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_RTL }
+        pActions.addView(TextView(this).apply {
+            text = "تطبيق"; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(8), dp(9), dp(8), dp(9))
+            background = UiKit.keyBg(this@MainActivity, Color.parseColor("#1AA654"), Color.parseColor("#7FE8A9"), false, 30)
+            setOnClickListener {
+                playerPanel.visibility = View.GONE
+                current?.let { startStream(it, true) }
+            }
+        }, LinearLayout.LayoutParams(0, WRAP, 1f))
+        pActions.addView(TextView(this).apply {
+            text = "إغلاق"; textSize = 13f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(9), dp(8), dp(9))
+            background = UiKit.keyBg(this@MainActivity, Color.parseColor("#3A3D5C"), Color.parseColor("#FF9800"), false, 30)
+            setOnClickListener { playerPanel.visibility = View.GONE }
+        }, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = dp(8) })
+        playerPanel.addView(pActions, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(12) })
+        videoBox.addView(playerPanel, FrameLayout.LayoutParams(dp(300), WRAP, Gravity.CENTER))
+        refreshPlayerPanel()
 
         setupGestures()
         btnPrevOv = TextView(this).apply {
@@ -1491,12 +1585,7 @@ class MainActivity : AppCompatActivity() {
         playingUrl = src
         val m = Media(libVLC, Uri.parse(src))
         m.setHWDecoderEnabled(!store.swDecode, false)
-        if (store.clockFix) {
-            m.addOption(":clock-jitter=0")
-            m.addOption(":clock-synchro=0")
-        }
-        m.addOption(":network-caching=$ms")
-        m.addOption(":live-caching=$ms")
+        for (o in PlaybackOptions.forUrl(src, ms, store.liveMs, store.clockFix)) m.addOption(o)
         player.setMedia(m)
         m.release()
         player.play()
@@ -1509,6 +1598,7 @@ class MainActivity : AppCompatActivity() {
     private fun stopPlayback() {
         stopped = true
         playingUrl = ""
+        bufferingSince = 0L
         updateRadioScreen()
         handler.removeCallbacksAndMessages(null)
         player.stop()
@@ -1551,13 +1641,30 @@ class MainActivity : AppCompatActivity() {
 
     private fun onPlayerEvent(type: Int, buffering: Float) {
         when (type) {
-            MediaPlayer.Event.Buffering ->
+            MediaPlayer.Event.Buffering -> {
                 spinner.visibility = if (buffering < 100f) View.VISIBLE else View.GONE
-            MediaPlayer.Event.Playing -> { spinner.visibility = View.GONE; errorCount = 0 }
+                if (buffering < 100f) {
+                    if (bufferingSince == 0L) {
+                        bufferingSince = System.currentTimeMillis()
+                        handler.postDelayed(stallCheck, 12_000)
+                    }
+                } else {
+                    bufferingSince = 0L
+                }
+            }
+            MediaPlayer.Event.Playing -> { spinner.visibility = View.GONE; errorCount = 0; bufferingSince = 0L }
             MediaPlayer.Event.EncounteredError, MediaPlayer.Event.EndReached -> {
                 if (!stopped) {
                     spinner.visibility = View.VISIBLE
                     errorCount++
+                    if (errorCount == 3 && store.bufferMs < 8000) {
+                        store.bufferMs = store.bufferMs + 1000
+                        toast("القناة متعثرة: زوّدت الكاشينج لـ${store.bufferMs} مللي")
+                    }
+                    if (errorCount >= 5 && !store.swDecode) {
+                        store.swDecode = true
+                        toast("فك الترميز بقى برمجياً للقناة دي")
+                    }
                     if (errorCount <= 2) recoverHost()
                     val wait = if (errorCount <= 2) 2500L else 10000L
                     handler.postDelayed({ current?.let { play(it) } }, wait)
@@ -1825,6 +1932,14 @@ class MainActivity : AppCompatActivity() {
             enterVideoFullscreen(true)
         }
         useVideoSurface(0)
+    }
+
+    private fun refreshPlayerPanel() {
+        if (!::cacheLbl.isInitialized) return
+        cacheLbl.text = "الكاشينج: ${store.bufferMs} مللي"
+        liveLbl.text = "تأخير البث: ${store.liveMs} مللي"
+        clockLbl.text = if (store.clockFix) "✓ إصلاح التوقيت" else "إصلاح التوقيت"
+        decodeLbl.text = if (store.swDecode) "فك الترميز: برمجي" else "فك الترميز: هاردوير"
     }
 
     /** شاشة الراديو تظهر لما تكون القناة الشغالة محطة راديو. */
@@ -2151,6 +2266,21 @@ class MainActivity : AppCompatActivity() {
 
     @Volatile private var recovering = false
     private var errorCount = 0
+    private var bufferingSince = 0L
+
+    /** لو الصورة قعدت بتفرّغ أكتر من ١٢ ثانية: نكبّر الكاشينج ونعيد التشغيل بدل ما تفضل واقفة. */
+    private val stallCheck = object : Runnable {
+        override fun run() {
+            if (stopped) return
+            if (bufferingSince > 0 && System.currentTimeMillis() - bufferingSince >= 12_000) {
+                bufferingSince = 0L
+                if (store.bufferMs < 8000) store.bufferMs = store.bufferMs + 1000
+                current?.let { startStream(it, true) }
+                return
+            }
+            handler.postDelayed(this, 4000)
+        }
+    }
 
     /** لو تغيّر آيبي الرسيفر: نبحث عنه من جديد، وكل روابط القنوات تتبع العنوان الجديد تلقائياً. */
     private var lastRecoverAt = 0L
