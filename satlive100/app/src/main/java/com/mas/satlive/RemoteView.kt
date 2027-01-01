@@ -78,6 +78,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private lateinit var logoInitial: TextView
     private lateinit var miniHost: FrameLayout
     private lateinit var miniHint: TextView
+    private lateinit var listHost: FrameLayout
     private lateinit var tvName: TextView
     private lateinit var tvNum: TextView
     private lateinit var tvFreq: TextView
@@ -340,30 +341,21 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         }
         col.addView(volBar, LinearLayout.LayoutParams(MATCH, dp(10)).apply { topMargin = dp(4) })
 
-        val ex = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        fun mk(label: String, name: String, rep: Boolean) = key(label, name, size = 10f, radius = 40, repeat = rep)
-        ex.addView(mk("CH −", "channel_down", true), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        ex.addView(mk("CH +", "channel_up", true), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        col.addView(ex, lp(14))
-        val ex2 = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        ex2.addView(mk("SOURCE", "source", false), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        ex2.addView(mk("VFMT", "vfmt", false), LinearLayout.LayoutParams(0, dp(36), 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
-        col.addView(ex2, lp(6))
-
         col.addView(TextView(act).apply {
             text = "🎨 لون الريموت"; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             background = keyBg(hex("#34364F"), 40)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { chooseTheme() }
-        }, lp(14))
+        }, lp(12))
+
+        // قنوات ومحطات تحت الأيقونة: قائمة مضغوطة في العمود الجانبي
+        listHost = FrameLayout(act)
+        col.addView(listHost, LinearLayout.LayoutParams(MATCH, 0, 1f).apply { topMargin = dp(8) })
 
         tvStatus = txt(10f, Color.GRAY).apply { typeface = Typeface.MONOSPACE; text = "● جاهز" }
         col.addView(tvStatus, lp(10))
 
-        return ScrollView(act).apply {
-            isFillViewport = true
-            addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
-        }
+        return col
     }
 
     private fun chooseTheme() {
@@ -396,6 +388,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private fun setLogo(name: String) {
         logoInitial.visibility = if (host.miniPlaying()) View.GONE else View.VISIBLE
         logoInitial.text = name.trim().firstOrNull { it.isLetterOrDigit() }?.toString() ?: "📺"
+    }
+
+    /** توضع قوائم القنوات والمحطات تحت زر لون الريموت. */
+    fun attachLists(v: View) {
+        listHost.removeAllViews()
+        listHost.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     /** يوضع مشغل الفيديو المصغّر داخل النافذة الصغيرة. */

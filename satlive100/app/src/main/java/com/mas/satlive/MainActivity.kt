@@ -327,6 +327,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var icoPlay: TextView
     private lateinit var icoBuf: TextView
     private lateinit var icoLock: TextView
+    private lateinit var remoteAdapter: ChannelAdapter
+    private lateinit var remoteChipTv: TextView
+    private lateinit var remoteChipRadio: TextView
+    private var remoteListMode = 0
     private var currentPage = 0
     private var licState: License.State? = null
     private var overlay: FrameLayout? = null
@@ -685,6 +689,33 @@ class MainActivity : AppCompatActivity() {
         vlcMini = VLCVideoLayout(this)
         remotePage.attachMini(vlcMini)
 
+        // قنوات ومحطات تحت زر لون الريموت في تاب الريموت
+        val rl = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val rlChips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        remoteChipTv = TextView(this).apply {
+            text = "قنوات"; textSize = 11f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setOnClickListener { remoteListMode = 0; updateRemoteChips(); refreshList() }
+        }
+        remoteChipRadio = TextView(this).apply {
+            text = "محطات"; textSize = 11f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            setOnClickListener { remoteListMode = 1; updateRemoteChips(); refreshList() }
+        }
+        rlChips.addView(remoteChipTv, LinearLayout.LayoutParams(0, WRAP, 1f))
+        rlChips.addView(remoteChipRadio, LinearLayout.LayoutParams(0, WRAP, 1f))
+        rl.addView(rlChips, LinearLayout.LayoutParams(MATCH, WRAP))
+        remoteAdapter = ChannelAdapter()
+        rl.addView(RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = remoteAdapter
+        }, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        remotePage.attachLists(rl)
+        updateRemoteChips()
+
         tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -786,6 +817,14 @@ class MainActivity : AppCompatActivity() {
         return if (catFilter == 9) m != 0 else (((m shr catFilter) and 1) == 1)
     }
 
+    private fun updateRemoteChips() {
+        if (!::remoteChipTv.isInitialized) return
+        val on = Color.parseColor("#FFB74D")
+        val off = Color.parseColor("#9E9E9E")
+        remoteChipTv.setTextColor(if (remoteListMode == 0) on else off)
+        remoteChipRadio.setTextColor(if (remoteListMode == 1) on else off)
+    }
+
     private fun updateChips() {
         for (t in chips) {
             val sel = (t.tag as Int) == catFilter
@@ -870,6 +909,10 @@ class MainActivity : AppCompatActivity() {
         }
         adapter.submit(shown, rates, store.thresholdKbps, current?.idx ?: -1)
         if (::panelAdapter.isInitialized) panelAdapter.submit(shown, rates, store.thresholdKbps, current?.idx ?: -1)
+        if (::remoteAdapter.isInitialized) {
+            val r = if (remoteListMode == 1) src.filter { it.radio } else src.filter { !it.radio }
+            remoteAdapter.submit(r, rates, store.thresholdKbps, current?.idx ?: -1)
+        }
     }
 
     private fun copyText(t: String) {
