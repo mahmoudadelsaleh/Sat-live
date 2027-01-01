@@ -86,13 +86,13 @@ class ChannelAdapter(
     override fun onBindViewHolder(h: VH, position: Int) {
         val c = items[position]
         h.num.text = if (c.num > 0) c.num.toString() else (position + 1).toString()
-        val lockMark = isLocked != null && isLocked(c)
+        val lockMark = isLocked?.invoke(c) == true
         h.name.text = if (lockMark) "🔒 " + c.name else c.name
         h.group.text = c.group
         h.group.visibility = if (c.group.isBlank()) View.GONE else View.VISIBLE
         h.row.background = if (position == current) Ui.round(ctx, Ui.CARD2, Ui.ACCENT, 14, 2)
         else Ui.pressed(ctx, Ui.CARD, Ui.ACCENT, 14)
-        h.star.text = if (isFav != null && isFav(c)) "★" else "☆"
+        h.star.text = if (isFav?.invoke(c) == true) "★" else "☆"
         h.star.setOnClickListener {
             onFav?.invoke(position)
             notifyItemChanged(position)
