@@ -338,6 +338,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var remotePage: RemoteView
     private lateinit var btnOrient: TextView
     private lateinit var iptvPage: IptvPage
+    private lateinit var activationPage: ActivationPage
+    private lateinit var remotesPage: ScrollView
+    private val tabViews = ArrayList<TextView>()
     private lateinit var vlcMini: VLCVideoLayout
     private var videoTarget = -1
     private lateinit var topBar: LinearLayout
@@ -751,16 +754,26 @@ class MainActivity : AppCompatActivity() {
             text = "المشاهدة"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 1 }
         }
-        val tabIptv = TextView(this).apply {
-            text = "IPTV"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 2 }
+        fun tabOf(label: String, idx: Int): TextView = TextView(this).apply {
+            text = label; textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(6), dp(16), dp(6))
+            setOnClickListener { pager.currentItem = idx }
         }
-        tabs.addView(tabRemote)
-        tabs.addView(tabView)
-        tabs.addView(tabIptv)
+        tabViews.add(tabRemote)
+        tabViews.add(tabView)
+        tabViews.add(tabOf("IPTV", 2))
+        tabViews.add(tabOf("التفعيل", 3))
+        tabViews.add(tabOf("ريمونتات", 4))
+        for (t in tabViews) tabs.addView(t)
+        val tabScroll = android.widget.HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(tabs, FrameLayout.LayoutParams(WRAP, WRAP))
+        }
 
         iptvPage = IptvPage(this, store, { name, url -> playLink(name, url) }, { pickIptv.launch(arrayOf("*/*")) })
-        pager = SimplePager(this, listOf(remotePage, root, iptvPage))
+        activationPage = ActivationPage(this)
+        remotesPage = buildRemotesPage()
+        pager = SimplePager(this, listOf(remotePage, root, iptvPage, activationPage, remotesPage))
         pager.onPageChanged = { pos -> onPageChanged(pos) }
 
         val all = LinearLayout(this).apply {
@@ -770,7 +783,7 @@ class MainActivity : AppCompatActivity() {
             keepScreenOn = true
         }
         all.addView(header, LinearLayout.LayoutParams(MATCH, WRAP))
-        all.addView(tabs, LinearLayout.LayoutParams(MATCH, WRAP))
+        all.addView(tabScroll, LinearLayout.LayoutParams(MATCH, WRAP))
         all.addView(pager, LinearLayout.LayoutParams(MATCH, 0, 1f))
         setContentView(all)
         selectTab(0)
@@ -1067,6 +1080,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         currentPage = pos
+        if (pos == 3) activationPage.refresh()
         selectTab(pos)
         refreshHeader()
         if (pos == 1) {
@@ -1081,12 +1095,65 @@ class MainActivity : AppCompatActivity() {
     private fun selectTab(i: Int) {
         val on = Color.parseColor("#FF9800")
         val off = Color.parseColor("#9E9E9E")
-        tabRemote.setTextColor(if (i == 0) on else off)
-        tabView.setTextColor(if (i == 1) on else off)
-        tabRemote.paintFlags = if (i == 0) tabRemote.paintFlags or Paint.UNDERLINE_TEXT_FLAG
-        else tabRemote.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
-        tabView.paintFlags = if (i == 1) tabView.paintFlags or Paint.UNDERLINE_TEXT_FLAG
-        else tabView.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+        for ((k, t) in tabViews.withIndex()) {
+            t.setTextColor(if (k == i) on else off)
+            t.paintFlags = if (k == i) t.paintFlags or Paint.UNDERLINE_TEXT_FLAG
+            else t.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
+        }
+    }
+
+    /** تبويب الريمونتات الإضافية: كل واحد يفتح شاشته. */
+    private fun buildRemotesPage(): ScrollView {
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(16), dp(14), dp(16), dp(24))
+        }
+        col.addView(TextView(this).apply {
+            text = "الريمونتات الإضافية"; textSize = 18f; setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD; gravity = Gravity.CENTER
+        })
+        fun item(label: String, hint: String, run: () -> Unit) {
+            col.addView(TextView(this).apply {
+                text = label; textSize = 15f; setTextColor(Color.WHITE); gravity = Gravity.RIGHT
+                typeface = Typeface.DEFAULT_BOLD
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = UiKit.keyBg(this@MainActivity, Color.parseColor("#232538"), Color.parseColor("#FF9800"), false, 30)
+                setOnClickListener { run() }
+            }, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(10) })
+            col.addView(TextView(this).apply {
+                text = hint; textSize = 11f; setTextColor(Color.GRAY); gravity = Gravity.RIGHT
+                setPadding(dp(12), dp(2), dp(12), 0)
+            }, LinearLayout.LayoutParams(MATCH, WRAP))
+        }
+        item("ريموت Qmax GX6605", "ريموت الرسيفر البديل عبر الشبكة، مع تعليم الأزرار") {
+            startActivity(Intent(this, GmRemoteActivity::class.java))
+        }
+        item("ريموت Google TV", "اقتران بالتلفاز والتحكم فيه من الهاتف") {
+            startActivity(Intent(this, TvRemoteActivity::class.java))
+        }
+        item("ذراع الألعاب", "ذراع افتراضي بعصوين وأزرار وزنادين") {
+            startActivity(Intent(this, GamepadActivity::class.java))
+        }
+        item("ضبط الطبق", "قياس جودة البث بالصفير") {
+            startActivity(Intent(this, SignalActivity::class.java).putExtra("idx", current?.idx ?: 0))
+        }
+        item("مشاركة صور وفيديو", "إرسال الملفات إلى أجهزة DLNA") {
+            startActivity(Intent(this, MediaShareActivity::class.java))
+        }
+        item("تشخيص الرسيفر", "نسخ تفاصيل الاتصال عند طلب الدعم") {
+            startActivity(Intent(this, DiagActivity::class.java))
+        }
+        item("طريقة التشغيل", "شرح كل جزء في التطبيق") {
+            startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "help"))
+        }
+        item("عن البرنامج والمطوّر", "SATipMAS والإصدار والمطوّر") {
+            startActivity(Intent(this, InfoActivity::class.java).putExtra("mode", "about"))
+        }
+        return ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0F0E2A"))
+            addView(col)
+        }
     }
 
     /** تشغيل رابط IPTV في المشغل المدمج. */
@@ -1557,7 +1624,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyOrientationForPage() {
-        if (currentPage == 0 || currentPage == 2) {
+        if (currentPage != 1) {
             if (fullscreen) exitVideoFullscreen()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             useVideoSurface(1)
