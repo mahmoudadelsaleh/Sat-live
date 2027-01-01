@@ -68,7 +68,7 @@ fun brandSpannable(): CharSequence {
     return s
 }
 
-data class Channel(val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1, val radio: Boolean = false)
+data class Channel(val idx: Int, val name: String, val id: Int = -1, val handle: Int = -1, val tp: Int = -1, val radio: Boolean = false, val link: String = "")
 data class Rate(val kbps: Int, val gapMs: Int)
 
 class Store(ctx: Context) {
@@ -129,6 +129,28 @@ class Store(ctx: Context) {
     var imported: Boolean
         get() = p.getBoolean("imported", false)
         set(v) { p.edit().putBoolean("imported", v).apply() }
+
+    var iptvHost: String
+        get() = s("ihost", "")
+        set(v) { ps("ihost", v.trim()) }
+    var iptvPort: String
+        get() = s("iport", "8080")
+        set(v) { ps("iport", v.trim()) }
+    var iptvUser: String
+        get() = s("iuser", "")
+        set(v) { ps("iuser", v.trim()) }
+    var iptvPass: String
+        get() = s("ipass", "")
+        set(v) { ps("ipass", v.trim()) }
+    var iptvDirect: String
+        get() = s("idirect", "")
+        set(v) { ps("idirect", v.trim()) }
+    var iptvList: List<Channel>
+        get() = s("iptvlist", "").lines().mapNotNull { ln ->
+            val a = ln.split("|", limit = 2)
+            if (a.size == 2 && a[1].isNotBlank()) Channel(0, a[0], -1, -1, -1, false, a[1]) else null
+        }
+        set(v) { ps("iptvlist", v.joinToString("\n") { it.name.replace('|', '/') + "|" + it.link }) }
 
     fun tpInfo(tp: Int): TpInfo? {
         for (ln in s("tpinfo", "").lines()) {
@@ -315,6 +337,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pager: SimplePager
     private lateinit var remotePage: RemoteView
     private lateinit var btnOrient: TextView
+    private lateinit var iptvPage: IptvPage
     private lateinit var vlcMini: VLCVideoLayout
     private var videoTarget = -1
     private lateinit var topBar: LinearLayout
@@ -361,6 +384,13 @@ class MainActivity : AppCompatActivity() {
         if (uri != null && logoTarget.isNotEmpty()) {
             if (LogoStore.save(this, logoTarget, uri)) { remotePage.refreshLogo(); toast("تم حفظ الشعار") }
             else toast("تعذّر قراءة الصورة")
+        }
+    }
+
+    private val pickIptv = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            val t = try { contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } } catch (e: Exception) { null }
+            if (t != null) iptvPage.loadM3u(t)
         }
     }
 
@@ -717,10 +747,16 @@ class MainActivity : AppCompatActivity() {
             text = "المشاهدة"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
             setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 1 }
         }
+        val tabIptv = TextView(this).apply {
+            text = "IPTV"; textSize = 15f; typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(24), dp(6), dp(24), dp(6)); setOnClickListener { pager.currentItem = 2 }
+        }
         tabs.addView(tabRemote)
         tabs.addView(tabView)
+        tabs.addView(tabIptv)
 
-        pager = SimplePager(this, listOf(remotePage, root))
+        iptvPage = IptvPage(this, store, { name, url -> playLink(name, url) }, { pickIptv.launch(arrayOf("*/*")) })
+        pager = SimplePager(this, listOf(remotePage, root, iptvPage))
         pager.onPageChanged = { pos -> onPageChanged(pos) }
 
         val all = LinearLayout(this).apply {
@@ -1049,6 +1085,14 @@ class MainActivity : AppCompatActivity() {
         else tabView.paintFlags and Paint.UNDERLINE_TEXT_FLAG.inv()
     }
 
+    /** تشغيل رابط IPTV في المشغل المدمج. */
+    private fun playLink(name: String, url: String) {
+        userPaused = false
+        val ch = Channel(300000 + (name.hashCode() and 0xFFFF), name, -1, -1, -1, false, url)
+        pager.currentItem = 1
+        play(ch)
+    }
+
     private fun checkReceiverOnStart() {
         thread { if (!Discovery.reachable(store.host, store.webPort)) autoDiscover(true) }
     }
@@ -1191,7 +1235,7 @@ class MainActivity : AppCompatActivity() {
         playName = ch.name.trim()
         refreshHeader()
         val ms = store.bufferFor(ch.idx, rates)
-        val m = Media(libVLC, Uri.parse(store.url(if (ch.radio) 0 else ch.idx)))
+        val m = Media(libVLC, Uri.parse(if (ch.link.isNotEmpty()) ch.link else store.url(if (ch.radio) 0 else ch.idx)))
         m.setHWDecoderEnabled(!store.swDecode, false)
         if (store.clockFix) {
             m.addOption(":clock-jitter=0")
@@ -1508,7 +1552,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyOrientationForPage() {
-        if (currentPage == 0) {
+        if (currentPage == 0 || currentPage == 2) {
             if (fullscreen) exitVideoFullscreen()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
             useVideoSurface(1)
