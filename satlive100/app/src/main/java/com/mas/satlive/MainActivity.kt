@@ -685,6 +685,11 @@ class MainActivity : AppCompatActivity() {
             override fun streaming(): Boolean = viewerOpened && !stopped
             override fun onMiniTap() { togglePlay() }
             override fun miniPlaying(): Boolean = started && !stopped
+            override fun onListMode(mode: Int) {
+                remoteListMode = mode
+                updateRemoteChips()
+                refreshList()
+            }
         })
         vlcMini = VLCVideoLayout(this)
         remotePage.attachMini(vlcMini)
@@ -694,21 +699,7 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        val rlChips = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        remoteChipTv = TextView(this).apply {
-            text = "قنوات"; textSize = 11f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            setOnClickListener { remoteListMode = 0; updateRemoteChips(); refreshList() }
-        }
-        remoteChipRadio = TextView(this).apply {
-            text = "محطات"; textSize = 11f; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
-            setPadding(dp(6), dp(4), dp(6), dp(4))
-            setOnClickListener { remoteListMode = 1; updateRemoteChips(); refreshList() }
-        }
-        rlChips.addView(remoteChipTv, LinearLayout.LayoutParams(0, WRAP, 1f))
-        rlChips.addView(remoteChipRadio, LinearLayout.LayoutParams(0, WRAP, 1f))
-        rl.addView(rlChips, LinearLayout.LayoutParams(MATCH, WRAP))
-        remoteAdapter = ChannelAdapter()
+        remoteAdapter = ChannelAdapter(true)
         rl.addView(RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@MainActivity)
             adapter = remoteAdapter
@@ -815,14 +806,6 @@ class MainActivity : AppCompatActivity() {
         if (catFilter == 8) return c.radio
         val m = favMask(c)
         return if (catFilter == 9) m != 0 else (((m shr catFilter) and 1) == 1)
-    }
-
-    private fun updateRemoteChips() {
-        if (!::remoteChipTv.isInitialized) return
-        val on = Color.parseColor("#FFB74D")
-        val off = Color.parseColor("#9E9E9E")
-        remoteChipTv.setTextColor(if (remoteListMode == 0) on else off)
-        remoteChipRadio.setTextColor(if (remoteListMode == 1) on else off)
     }
 
     private fun updateChips() {
@@ -1840,7 +1823,7 @@ class MainActivity : AppCompatActivity() {
 
     // ───── محوّل القائمة ─────
 
-    inner class ChannelAdapter : RecyclerView.Adapter<ChannelAdapter.VH>() {
+    inner class ChannelAdapter(private val compact: Boolean = false) : RecyclerView.Adapter<ChannelAdapter.VH>() {
         private var data: List<Channel> = emptyList()
         private var rt: Map<Int, Rate> = emptyMap()
         private var thr = 3500
@@ -1862,16 +1845,20 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
                 layoutDirection = View.LAYOUT_DIRECTION_RTL
-                setPadding(dp(14), dp(13), dp(14), dp(13))
+                setPadding(dp(if (compact) 4 else 14), dp(if (compact) 7 else 13), dp(if (compact) 4 else 14), dp(if (compact) 7 else 13))
                 layoutParams = RecyclerView.LayoutParams(MATCH, WRAP)
             }
             val num = TextView(ctx).apply {
-                setTextColor(Color.parseColor("#FFB74D")); textSize = 14f; gravity = Gravity.CENTER
+                setTextColor(Color.parseColor("#FFB74D")); textSize = if (compact) 11f else 14f
+                gravity = Gravity.CENTER
             }
-            val name = TextView(ctx).apply { setTextColor(Color.WHITE); textSize = 16f }
-            val tags = TextView(ctx).apply { textSize = 13f; setPadding(dp(4), 0, dp(6), 0) }
-            val rate = TextView(ctx).apply { textSize = 12f }
-            row.addView(num, LinearLayout.LayoutParams(dp(36), WRAP))
+            val name = TextView(ctx).apply {
+                setTextColor(Color.WHITE); textSize = if (compact) 12f else 16f
+                if (compact) { gravity = Gravity.RIGHT; maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }
+            }
+            val tags = TextView(ctx).apply { textSize = if (compact) 10f else 13f; setPadding(dp(4), 0, dp(6), 0) }
+            val rate = TextView(ctx).apply { textSize = if (compact) 10f else 12f }
+            row.addView(num, LinearLayout.LayoutParams(dp(if (compact) 26 else 36), WRAP))
             row.addView(name, LinearLayout.LayoutParams(0, WRAP, 1f))
             row.addView(tags, LinearLayout.LayoutParams(WRAP, WRAP))
             row.addView(rate, LinearLayout.LayoutParams(WRAP, WRAP))

@@ -62,7 +62,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun onCurrent(cur: CurChannel?)
         fun streaming(): Boolean
         fun onMiniTap()
-        fun miniPlaying(): Boolean
+        fun miniPlaying()
+        fun onListMode(mode: Int): Boolean
     }
 
     private val store = Store(act.applicationContext)
@@ -79,6 +80,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private lateinit var miniHost: FrameLayout
     private lateinit var miniHint: TextView
     private lateinit var listHost: FrameLayout
+    private var miniView: View? = null
+    private var listsView: View? = null
     private lateinit var tvName: TextView
     private lateinit var tvNum: TextView
     private lateinit var tvFreq: TextView
@@ -166,6 +169,14 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         root.addView(buildRemote(), LinearLayout.LayoutParams(0, MATCH, 1.75f))
         root.addView(buildInfo(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
+        miniView?.let { mv ->
+            miniHost.removeAllViews()
+            miniHost.addView(mv, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
+        listsView?.let { lv ->
+            listHost.removeAllViews()
+            listHost.addView(lv, FrameLayout.LayoutParams(MATCH, MATCH))
+        }
         applyCurrent(lastCur)
         setVol(store.volEst)
     }
@@ -345,8 +356,22 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
             text = "🎨 لون الريموت"; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             background = keyBg(hex("#34364F"), 40)
             setPadding(dp(8), dp(8), dp(8), dp(8))
-            setOnClickListener { chooseTheme() }
+            setOnClickListener { cycleTheme() }
         }, lp(12))
+
+        val modeRow = LinearLayout(act).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+        }
+        fun modeBtn(t: String, mode: Int): TextView = TextView(act).apply {
+            text = t; textSize = 17f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = keyBg(hex("#34364F"), 40)
+            setPadding(dp(4), dp(7), dp(4), dp(7))
+            setOnClickListener { host.onListMode(mode) }
+        }
+        modeRow.addView(modeBtn("📺", 0), LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        modeRow.addView(modeBtn("📻", 1), LinearLayout.LayoutParams(0, WRAP, 1f).apply { setMargins(dp(2), 0, dp(2), 0) })
+        col.addView(modeRow, lp(6))
 
         // قنوات ومحطات تحت الأيقونة: قائمة مضغوطة في العمود الجانبي
         listHost = FrameLayout(act)
@@ -356,6 +381,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         col.addView(tvStatus, lp(10))
 
         return col
+    }
+
+    private fun cycleTheme() {
+        store.remoteTheme = (store.remoteTheme + 1) % REMOTE_THEMES.size
+        theme = REMOTE_THEMES[store.remoteTheme]
+        build()
     }
 
     private fun chooseTheme() {
@@ -392,12 +423,14 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
 
     /** توضع قوائم القنوات والمحطات تحت زر لون الريموت. */
     fun attachLists(v: View) {
+        listsView = v
         listHost.removeAllViews()
         listHost.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
     }
 
     /** يوضع مشغل الفيديو المصغّر داخل النافذة الصغيرة. */
     fun attachMini(v: View) {
+        miniView = v
         miniHost.removeAllViews()
         miniHost.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
     }
