@@ -783,6 +783,32 @@ class MainActivity : AppCompatActivity() {
         libVLC.release()
     }
 
+    /** الخروج من التطبيق أثناء التشغيل: يكمل في نافذة عائمة صغيرة (صورة داخل صورة). */
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (started && !stopped && Build.VERSION.SDK_INT >= 26) {
+            try {
+                val b = android.app.PictureInPictureParams.Builder()
+                b.setAspectRatio(android.util.Rational(16, 9))
+                enterPictureInPictureMode(b.build())
+            } catch (e: Exception) { }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(isIn: Boolean, c: Configuration) {
+        super.onPictureInPictureModeChanged(isIn, c)
+        header.visibility = if (isIn) View.GONE else View.VISIBLE
+        tabs.visibility = if (isIn) View.GONE else View.VISIBLE
+        if (isIn) {
+            topBar.visibility = View.GONE
+            lockBadge.visibility = View.GONE
+            sidePanel.visibility = View.GONE
+            panelMode = -1
+        } else {
+            applyOrientationForPage()
+        }
+    }
+
     override fun onConfigurationChanged(c: Configuration) {
         super.onConfigurationChanged(c)
         if (currentPage == 1 && !fullscreen) enterVideoFullscreen(false)
