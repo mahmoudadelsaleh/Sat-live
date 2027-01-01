@@ -34,6 +34,11 @@ jobs:
         working-directory: satlive100
         run: gradle :activator:testDebugUnitTest --no-daemon --stacktrace
 
+      - name: ملخص الاختبارات
+        run: |
+          grep -h -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' \
+            satlive100/activator/build/test-results/testDebugUnitTest/TEST-*.xml
+
       - name: بناء أداة التفعيل
         working-directory: satlive100
         run: gradle :activator:assembleDebug --no-daemon --stacktrace
