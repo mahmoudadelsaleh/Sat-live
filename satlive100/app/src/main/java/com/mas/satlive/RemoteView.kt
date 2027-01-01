@@ -339,7 +339,6 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         }
         miniBox.addView(miniHint, FrameLayout.LayoutParams(MATCH, MATCH))
         col.addView(miniBox, LinearLayout.LayoutParams(MATCH, dp(78)))
-        col.addView(txt(8f, Color.GRAY).apply { text = "لمسة توقف · لمسة تعمل" }, lp(2))
 
         // الاسم والرقم والتردد والقمر والصوت بتتحدّث في الخلفية لكن مش معروضة تحت النافذة المصغرة
         tvName = txt(15f, Color.WHITE, true).apply { maxLines = 3 }
