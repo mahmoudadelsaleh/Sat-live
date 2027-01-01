@@ -1,0 +1,59 @@
+name: Build SATipMAS Activator APK
+
+# أداة إصدار أكواد التفعيل لـ SATipMAS: اختبارات الصيغة ثم بناء APK.
+
+on:
+  push:
+    branches: [instinct/activator100]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-activator100-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: اختبار صيغة الأكواد
+        working-directory: satlive100
+        run: gradle :activator:testDebugUnitTest --no-daemon --stacktrace
+
+      - name: بناء أداة التفعيل
+        working-directory: satlive100
+        run: gradle :activator:assembleDebug --no-daemon --stacktrace
+
+      - name: تجهيز ملف APK
+        run: |
+          mkdir -p dist
+          cp satlive100/activator/build/outputs/apk/debug/*.apk "dist/SATipMAS-Activator-APK-${{ github.run_number }}.apk"
+          ls -la dist
+
+      - name: رفع ملف APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: SATipMAS-Activator-APK-${{ github.run_number }}
+          path: dist/*.apk
+
+      - name: رفع تقارير الاختبارات عند الفشل
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: activator-reports
+          path: satlive100/activator/build/reports
+          if-no-files-found: ignore
