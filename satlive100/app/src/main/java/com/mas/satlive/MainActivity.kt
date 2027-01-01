@@ -97,7 +97,7 @@ class Store(ctx: Context) {
         get() = s("pass", "root")
         set(v) { ps("pass", v) }
     var bufferMs: Int
-        get() = i("buf", 3000)
+        get() = i("buf", 1500)
         set(v) { pi("buf", v) }
     var thresholdKbps: Int
         get() = i("thr", 3500)
@@ -815,6 +815,7 @@ class MainActivity : AppCompatActivity() {
         watchHandler.postDelayed(rxWatch, 60_000)
         videoTarget = -1
         useVideoSurface(if (fullscreen) 0 else 1)
+        bindLan()
         ensureStreamPort()
         if (!scanning) current?.let { play(it) }
         refreshTvInfo()
@@ -833,6 +834,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy() {
         super.onDestroy()
         if (isFinishing) ReceiverApi.logoutShared()
+        unbindLan()
         player.release()
         libVLC.release()
     }
@@ -1186,7 +1188,7 @@ class MainActivity : AppCompatActivity() {
                     streamPortOk = true
                     runOnUiThread {
                         toast("بث الرسيفر يعمل على البورت $p")
-                        if (started && !stopped) current?.let { startStream(it) }
+                        if (started && !stopped) current?.let { startStream(it, true) }
                     }
                     return@thread
                 }
@@ -1208,6 +1210,58 @@ class MainActivity : AppCompatActivity() {
         } finally {
             try { c?.disconnect() } catch (e: Exception) { }
         }
+    }
+
+    // ───── شبكة الواي فاي المحلية ─────
+
+    private var boundNetwork: android.net.Network? = null
+    private var lanCallback: android.net.ConnectivityManager.NetworkCallback? = null
+
+    private fun isPrivateHost(h: String): Boolean {
+        val x = h.trim()
+        return x.startsWith("192.168.") || x.startsWith("10.") || x == "127.0.0.1" ||
+            (x.startsWith("172.") && (x.split(".").getOrNull(1)?.toIntOrNull() ?: 0) in 16..31)
+    }
+
+    /**
+     * لو الواي فاي متصل بشبكة محلية بدون إنترنت، أندرويد بيخلّي بيانات الموبايل هي الشبكة الافتراضية
+     * فالطلبات للرسيفر على 192.168.x تخرج على الخلية وما توصلش. نربط العملية بشبكة الواي فاي.
+     */
+    private fun bindLan() {
+        if (lanCallback != null || !isPrivateHost(store.host)) return
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            val req = android.net.NetworkRequest.Builder()
+                .addTransportType(android.net.NetworkCapabilities.TRANSPORT_WIFI)
+                .build()
+            val cb = object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    boundNetwork = network
+                    try { cm.bindProcessToNetwork(network) } catch (e: Exception) { }
+                }
+
+                override fun onLost(network: android.net.Network) {
+                    if (boundNetwork == network) {
+                        boundNetwork = null
+                        try { cm.bindProcessToNetwork(null) } catch (e: Exception) { }
+                    }
+                }
+            }
+            lanCallback = cb
+            cm.requestNetwork(req, cb)
+        } catch (e: Exception) {
+        }
+    }
+
+    private fun unbindLan() {
+        try {
+            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+            lanCallback?.let { cm.unregisterNetworkCallback(it) }
+            cm.bindProcessToNetwork(null)
+        } catch (e: Exception) {
+        }
+        lanCallback = null
+        boundNetwork = null
     }
 
     /** حراسة العنوان: كل دقيقة نتأكد أن الرسيفر ما زال على نفس الآيبي، وإلا نتبعه. */
@@ -1334,12 +1388,16 @@ class MainActivity : AppCompatActivity() {
                 toast("هذه القناة على تردد مختلف عن قناة التلفاز، قد تتأثر أو لا تعمل")
             }
         }
-        startStream(ch)
+        startStream(ch, true)
     }
 
-    private fun startStream(ch: Channel) {
+    private var playingUrl = ""
+
+    private fun startStream(ch: Channel, force: Boolean = false) {
         if (!viewerOpened || userPaused) return
         if (licState?.viewing == false) return
+        val src = if (ch.link.isNotEmpty()) ch.link else store.url(if (ch.radio) 0 else ch.idx)
+        if (!force && !stopped && src == playingUrl) return
         handler.removeCallbacksAndMessages(null)
         current = ch
         store.lastIdx = ch.idx
@@ -1348,7 +1406,8 @@ class MainActivity : AppCompatActivity() {
         playName = ch.name.trim()
         refreshHeader()
         val ms = store.bufferFor(ch.idx, rates)
-        val m = Media(libVLC, Uri.parse(if (ch.link.isNotEmpty()) ch.link else store.url(if (ch.radio) 0 else ch.idx)))
+        playingUrl = src
+        val m = Media(libVLC, Uri.parse(src))
         m.setHWDecoderEnabled(!store.swDecode, false)
         if (store.clockFix) {
             m.addOption(":clock-jitter=0")
@@ -1366,6 +1425,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun stopPlayback() {
         stopped = true
+        playingUrl = ""
         handler.removeCallbacksAndMessages(null)
         player.stop()
         updatePlayButtons()
@@ -1409,12 +1469,14 @@ class MainActivity : AppCompatActivity() {
         when (type) {
             MediaPlayer.Event.Buffering ->
                 spinner.visibility = if (buffering < 100f) View.VISIBLE else View.GONE
-            MediaPlayer.Event.Playing -> spinner.visibility = View.GONE
+            MediaPlayer.Event.Playing -> { spinner.visibility = View.GONE; errorCount = 0 }
             MediaPlayer.Event.EncounteredError, MediaPlayer.Event.EndReached -> {
                 if (!stopped) {
                     spinner.visibility = View.VISIBLE
-                    recoverHost()
-                    handler.postDelayed({ current?.let { play(it) } }, 2500)
+                    errorCount++
+                    if (errorCount <= 2) recoverHost()
+                    val wait = if (errorCount <= 2) 2500L else 10000L
+                    handler.postDelayed({ current?.let { play(it) } }, wait)
                 }
             }
         }
@@ -1624,7 +1686,7 @@ class MainActivity : AppCompatActivity() {
         updateToggleLabels()
     }
 
-    private val bufRestart = Runnable { if (started) current?.let { startStream(it) } }
+    private val bufRestart = Runnable { if (started) current?.let { startStream(it, true) } }
 
     private fun scheduleBufferRestart() {
         window.decorView.removeCallbacks(bufRestart)
@@ -1812,7 +1874,7 @@ class MainActivity : AppCompatActivity() {
                 store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
                 store.user = fUser.text.toString()
                 store.pass = fPass.text.toString()
-                store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)
+                store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 1500).coerceIn(300, 20000)
                 store.thresholdKbps = fThr.text.toString().toIntOrNull() ?: 3500
                 updateBufLabel()
                 store.hideHeavy = cb.isChecked
@@ -1975,6 +2037,7 @@ class MainActivity : AppCompatActivity() {
     // ───── متابعة الرسيفر: آيبي جديد أو قناة جديدة ─────
 
     @Volatile private var recovering = false
+    private var errorCount = 0
 
     /** لو تغيّر آيبي الرسيفر: نبحث عنه من جديد، وكل روابط القنوات تتبع العنوان الجديد تلقائياً. */
     private fun recoverHost() {

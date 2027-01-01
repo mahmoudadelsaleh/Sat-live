@@ -104,7 +104,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private val poll = object : Runnable {
         override fun run() {
             if (host.remoteVisible() && !ReceiverApi.recentKey()) refreshNow()
-            h.postDelayed(this, if (host.streaming()) 20000L else 6000L)
+            h.postDelayed(this, if (host.streaming()) 45000L else 8000L)
         }
     }
 
