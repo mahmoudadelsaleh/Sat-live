@@ -342,6 +342,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var visualizer: VisualizerView
     private lateinit var levelBar: ProgressBar
     private lateinit var radioMicHint: TextView
+    private lateinit var radioName: TextView
     private val audioTap = AudioTap()
     private var micAsked = false
 
@@ -505,6 +506,22 @@ class MainActivity : AppCompatActivity() {
             setImageResource(R.drawable.dev_photo_round)
             scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
         }, FrameLayout.LayoutParams(dp(120), dp(120), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(24) })
+        radioName = TextView(this).apply {
+            textSize = 18f
+            setTextColor(Color.WHITE)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            maxLines = 2
+        }
+        radioScreen.addView(radioName, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(152) })
+        radioScreen.addView(TextView(this).apply {
+            text = "📻 RadioMAS"
+            textSize = 15f
+            setTextColor(Color.parseColor("#FFB74D"))
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            letterSpacing = 0.08f
+        }, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(182) })
         levelBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 100
             progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#FFB74D"))
@@ -1810,6 +1827,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateRadioScreen() {
         val show = !stopped && current?.radio == true
         radioScreen.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) radioName.text = current?.name?.trim().orEmpty()
         if (show) {
             if (AudioTap.hasPermission(this)) {
                 radioMicHint.visibility = View.GONE

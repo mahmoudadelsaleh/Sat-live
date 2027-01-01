@@ -106,7 +106,7 @@ class VisualizerView(ctx: Context) : View(ctx) {
         paint.style = Paint.Style.STROKE
         for (line in 0 until 3) {
             val path = android.graphics.Path()
-            for (x in 0..(w.toInt() step 4)) {
+            for (x in 0..w.toInt() step 4) {
                 val t = x / w
                 val idx = (t * (n - 1)).toInt().coerceIn(0, n - 1)
                 val amp = smooth[idx].coerceIn(0f, 1f) * h * 0.35f
