@@ -170,10 +170,12 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         root.addView(buildInfo(), LinearLayout.LayoutParams(0, MATCH, 1f).apply { marginStart = dp(6) })
         addView(root, FrameLayout.LayoutParams(MATCH, MATCH))
         miniView?.let { mv ->
+            (mv.parent as? ViewGroup)?.removeView(mv)
             miniHost.removeAllViews()
             miniHost.addView(mv, FrameLayout.LayoutParams(MATCH, MATCH))
         }
         listsView?.let { lv ->
+            (lv.parent as? ViewGroup)?.removeView(lv)
             listHost.removeAllViews()
             listHost.addView(lv, FrameLayout.LayoutParams(MATCH, MATCH))
         }
@@ -383,10 +385,16 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         return col
     }
 
+    /** لون الريموت: كل ضغطة تنتقل للون التالي مباشرة، وأي خطأ في الرسم ما يوقّعش التطبيق. */
     private fun cycleTheme() {
-        store.remoteTheme = (store.remoteTheme + 1) % REMOTE_THEMES.size
-        theme = REMOTE_THEMES[store.remoteTheme]
-        build()
+        val next = (store.remoteTheme + 1) % REMOTE_THEMES.size
+        store.remoteTheme = next
+        theme = REMOTE_THEMES[next]
+        try {
+            build()
+        } catch (e: Exception) {
+            android.widget.Toast.makeText(act, "تعذّر تغيير اللون", android.widget.Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun chooseTheme() {
@@ -424,6 +432,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     /** توضع قوائم القنوات والمحطات تحت زر لون الريموت. */
     fun attachLists(v: View) {
         listsView = v
+        (v.parent as? ViewGroup)?.removeView(v)
         listHost.removeAllViews()
         listHost.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
     }
@@ -431,6 +440,7 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     /** يوضع مشغل الفيديو المصغّر داخل النافذة الصغيرة. */
     fun attachMini(v: View) {
         miniView = v
+        (v.parent as? ViewGroup)?.removeView(v)
         miniHost.removeAllViews()
         miniHost.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
     }
