@@ -1,7 +1,10 @@
 package com.mas.iptvmas
 
-import com.sun.net.httpserver.HttpExchange
-import com.sun.net.httpserver.HttpServer
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import okio.Buffer
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,7 +12,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.io.File
-import java.net.InetSocketAddress
 
 /**
  * اختبار سلسلة الرسيفر كاملة على الـJVM: تسجيل دخول، قراءة قنوات،
@@ -17,10 +19,9 @@ import java.net.InetSocketAddress
  */
 class ChainTest {
 
-    private lateinit var server: HttpServer
+    private lateinit var server: MockWebServer
     private var port = 0
     private var mode = 1          // 1 تلفزيون، 2 راديو
-    private var authed = false
 
     private val tvJson = """
         {"subs":{"sub_child1":[
@@ -44,86 +45,67 @@ class ChainTest {
           {"handle":304,"id":4,"name":"راديو أوروبا","tp":12500000,"sub_child_handle":[12]}]}}
     """.trimIndent()
 
+    private fun locked(): MockResponse =
+        MockResponse().setResponseCode(401).setBody("<html>login</html>")
+
     @Before
     fun start() {
-        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
-        port = server.address.port
-
-        server.createContext("/api/login") { ex ->
-            val body = String(ex.requestBody.readBytes(), Charsets.UTF_8)
-            if (body.contains("UserName=root") && body.contains("Password=root")) {
-                authed = true
-                ex.responseHeaders.add("Set-Cookie", "SESSION=ok; path=/")
-                send(ex, 200, "{\"ret\":0}")
-            } else {
-                send(ex, 401, "bad login")
+        server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val path = request.path ?: ""
+                if (path.startsWith("/api/login")) {
+                    val body = request.body.readUtf8()
+                    return if (body.contains("UserName=root") && body.contains("Password=root")) {
+                        MockResponse().setResponseCode(200)
+                            .setHeader("Set-Cookie", "SESSION=ok; path=/")
+                            .setBody("{\"ret\":0}")
+                    } else locked()
+                }
+                val authed = (request.getHeader("Cookie") ?: "").contains("SESSION=ok")
+                if (!authed) return locked()
+                return when {
+                    path.startsWith("/json/channel/current") ->
+                        MockResponse().setBody("{\"channel_current\":{\"channel_id\":1,\"channel_name\":\"x\",\"service\":" + mode + "}}")
+                    path.startsWith("/json/channel/listrange") -> {
+                        val start = Regex("start=(\\d+)").find(path)?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                        if (start > 0) MockResponse().setBody("{\"channel_list\":{\"sub_child1\":[]}}")
+                        else MockResponse().setBody(if (mode == 2) radioJson else tvJson)
+                    }
+                    path.startsWith("/api/channel/servicenum") -> MockResponse().setBody("{\"num\":5}")
+                    path.startsWith("/json/channel/list/num") -> MockResponse().setBody("{\"num\":5}")
+                    path.startsWith("/api/channel/switchtype") -> {
+                        val body = request.body.readUtf8()
+                        mode = if (body.contains("servicetype=2")) 2 else 1
+                        MockResponse().setBody("{\"ret\":0}")
+                    }
+                    path.startsWith("/live/1") -> {
+                        val bytes = ByteArray(188)
+                        bytes[0] = 0x47
+                        MockResponse().setHeader("Content-Type", "video/mp2t").setBody(Buffer().write(bytes))
+                    }
+                    else -> MockResponse().setResponseCode(404)
+                }
             }
         }
-        server.createContext("/json/channel/current") { ex ->
-            if (!check(ex)) return@createContext
-            send(ex, 200, "{\"channel_current\":{\"channel_id\":1,\"channel_name\":\"x\",\"service\":" + mode + "}}")
-        }
-        server.createContext("/json/channel/listrange") { ex ->
-            if (!check(ex)) return@createContext
-            val q = ex.requestURI.query ?: ""
-            val start = Regex("start=(\\d+)").find(q)?.groupValues?.get(1)?.toIntOrNull() ?: 0
-            val json = if (mode == 2) radioJson else tvJson
-            if (start > 0) send(ex, 200, "{\"channel_list\":{\"sub_child1\":[]}}") else send(ex, 200, json)
-        }
-        server.createContext("/api/channel/servicenum") { ex ->
-            if (!check(ex)) return@createContext
-            send(ex, 200, "{\"num\":5}")
-        }
-        server.createContext("/json/channel/list/num") { ex ->
-            if (!check(ex)) return@createContext
-            send(ex, 200, "{\"num\":5}")
-        }
-        server.createContext("/api/channel/switchtype") { ex ->
-            if (!check(ex)) return@createContext
-            val body = String(ex.requestBody.readBytes(), Charsets.UTF_8)
-            mode = if (body.contains("servicetype=2")) 2 else 1
-            send(ex, 200, "{\"ret\":0}")
-        }
-        server.createContext("/live/1") { ex ->
-            val bytes = ByteArray(188)
-            bytes[0] = 0x47
-            ex.responseHeaders.add("Content-Type", "video/mp2t")
-            ex.sendResponseHeaders(200, bytes.size.toLong())
-            ex.responseBody.use { it.write(bytes) }
-        }
-        server.executor = null
         server.start()
+        port = server.port
     }
 
     @After
     fun stop() {
-        server.stop(0)
-    }
-
-    private fun check(ex: HttpExchange): Boolean {
-        val cookie = ex.requestHeaders.getFirst("Cookie") ?: ""
-        if (authed && cookie.contains("SESSION=ok")) return true
-        send(ex, 401, "<html>login</html>")
-        return false
-    }
-
-    private fun send(ex: HttpExchange, code: Int, body: String) {
-        val b = body.toByteArray(Charsets.UTF_8)
-        ex.responseHeaders.add("Content-Type", "application/json; charset=utf-8")
-        ex.sendResponseHeaders(code, b.size.toLong())
-        ex.responseBody.use { it.write(b) }
+        server.shutdown()
     }
 
     @Test
     fun receiverToFileChain() {
         val rx = ReceiverClient("127.0.0.1", port, "root", "root", null)
 
-        // 1) بورت الصفحة
+        // 1) بورت الصفحة: الواجهة بترفض من غير جلسة، فالعميل بيسجل دخول لوحده
         assertEquals(port, rx.findWebPort(listOf(port)))
-
         assertTrue(rx.probe())
 
-        // 2) القنوات (بتسجيل دخول تلقائي لأن الواجهة بترفض من غير جلسة)
+        // 2) قنوات التلفزيون
         val log = StringBuilder()
         val tvRes = rx.fetchList({ }, log)
         assertEquals("قنوات التلفزيون", 5, tvRes.first.size)

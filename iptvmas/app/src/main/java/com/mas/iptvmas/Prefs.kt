@@ -105,6 +105,7 @@ class Prefs(ctx: Context) {
                 a.put(
                     JSONArray().apply {
                         put(c.name); put(c.url); put(c.group); put(c.num); put(c.logo)
+                        put(c.opts.joinToString("\n"))
                     }
                 )
             }
@@ -120,13 +121,63 @@ class Prefs(ctx: Context) {
             val out = ArrayList<Channel>()
             for (i in 0 until a.length()) {
                 val r = a.optJSONArray(i) ?: continue
-                out.add(Channel(r.optString(0), r.optString(1), r.optString(2), r.optInt(3), r.optString(4)))
+                val o = r.optString(5)
+                val opts = if (o.isBlank()) emptyList() else o.split("\n").filter { it.isNotBlank() }
+                out.add(Channel(r.optString(0), r.optString(1), r.optString(2), r.optInt(3), r.optString(4), opts))
             }
             out
         }
     } catch (e: Exception) {
         emptyList()
     }
+
+    var cacheMs: Int
+        get() = sp.getInt("cache_ms", 1500)
+        set(v) {
+            sp.edit().putInt("cache_ms", v.coerceIn(300, 30000)).apply()
+        }
+
+    var liveMs: Int
+        get() = sp.getInt("live_ms", 1500)
+        set(v) {
+            sp.edit().putInt("live_ms", v.coerceIn(300, 30000)).apply()
+        }
+
+    var clockFix: Boolean
+        get() = sp.getBoolean("clock_fix", false)
+        set(v) {
+            sp.edit().putBoolean("clock_fix", v).apply()
+        }
+
+    var swDecode: Boolean
+        get() = sp.getBoolean("sw_decode", false)
+        set(v) {
+            sp.edit().putBoolean("sw_decode", v).apply()
+        }
+
+    private fun favSet(): MutableSet<String> {
+        val out = HashSet<String>()
+        val raw = sp.getString("favs", "") ?: ""
+        for (l in raw.split("\n")) if (l.isNotBlank()) out.add(l)
+        return out
+    }
+
+    fun isFav(key: String): Boolean = favSet().contains(key)
+
+    fun toggleFav(key: String): Boolean {
+        val s = favSet()
+        val now = if (s.contains(key)) {
+            s.remove(key)
+            false
+        } else {
+            s.add(key)
+            true
+        }
+        sp.edit().putString("favs", s.joinToString("\n")).apply()
+        return now
+    }
+
+    fun favCount(): Int = favSet().size
 
     fun exportsDir(): File = File(app.filesDir, "exports").apply { if (!exists()) mkdirs() }
 

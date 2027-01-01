@@ -44,6 +44,7 @@ class ChannelsPage(
     private var query = ""
     private var fetching = false
     private var chipsKey = ""
+    private val FAV = "__fav__"
 
     init {
         orientation = VERTICAL
@@ -100,7 +101,13 @@ class ChannelsPage(
         val container = FrameLayout(act)
         listView = RecyclerView(act).apply {
             layoutManager = LinearLayoutManager(act)
-            adapter = ChannelAdapter(act, { pos -> playAt(pos) }, { pos -> infoAt(pos) })
+            adapter = ChannelAdapter(
+                act,
+                { pos -> playAt(pos) },
+                { pos -> infoAt(pos) },
+                { c -> prefs.isFav(c.key(prefs.activeSourceId)) },
+                { pos -> toggleFav(pos) }
+            )
             setPadding(0, Ui.dp(act, 8), 0, Ui.dp(act, 16))
             clipToPadding = false
         }
@@ -192,6 +199,13 @@ class ChannelsPage(
             .show()
     }
 
+    private fun toggleFav(pos: Int) {
+        val c = shown.getOrNull(pos) ?: return
+        prefs.toggleFav(c.key(prefs.activeSourceId))
+        adapter.notifyItemChanged(pos)
+        if (groupFilter == FAV) render()
+    }
+
     private fun playAt(pos: Int) {
         val c = shown.getOrNull(pos) ?: return
         adapter.current = pos
@@ -219,22 +233,30 @@ class ChannelsPage(
         if (key != chipsKey) {
             chipsKey = key
             chipsRow.removeAllViews()
+            addChip("★ المفضلة", FAV)
             addChip("الكل", "")
             for (g in groups) addChip(g, g)
         }
         val q = query.trim().lowercase()
+        val sid = prefs.activeSourceId
         shown = all.filter { c ->
-            (groupFilter.isEmpty() || c.group == groupFilter) &&
-                (q.isEmpty() || c.name.lowercase().contains(q))
+            val gOk = when {
+                groupFilter.isEmpty() -> true
+                groupFilter == FAV -> prefs.isFav(c.key(sid))
+                else -> c.group == groupFilter
+            }
+            gOk && (q.isEmpty() || c.name.lowercase().contains(q))
         }
         adapter.items = shown
         adapter.current = -1
         val empty = shown.isEmpty()
         listView.visibility = if (empty) View.GONE else View.VISIBLE
         emptyTv.visibility = if (empty) View.VISIBLE else View.GONE
-        emptyTv.text = if (all.isEmpty())
-            "لا توجد قنوات بعد.\n\nأضف مصدراً من تبويب «المصادر»\nأو اجلب قنوات الرسيفر من تبويب «الرسيفر»."
-        else "مفيش نتائج مطابقة."
+        emptyTv.text = when {
+            all.isEmpty() -> "لا توجد قنوات بعد.\n\nأضف مصدراً من تبويب «المصادر»\nأو اجلب قنوات الرسيفر من تبويب «الرسيفر»."
+            groupFilter == FAV -> "مفيش قنوات في المفضلة لسه.\nدوس ☆ جنب أي قناة عشان تضيفها."
+            else -> "مفيش نتائج مطابقة."
+        }
     }
 
     private fun addChip(label: String, value: String) {

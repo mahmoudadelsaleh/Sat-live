@@ -332,32 +332,53 @@ class ReceiverPage(
             toast("اجلب القنوات الأول")
             return
         }
-        val list = built
-        val rv = RecyclerView(act).apply {
-            layoutManager = LinearLayoutManager(act)
-            adapter = ChannelAdapter(act, { pos ->
-                if (pos in list.indices) onPlay(list, pos, "قنوات الرسيفر")
-            }, { pos ->
-                val c = list.getOrNull(pos)
+        val all = built
+        var favOnly = false
+        val rv = RecyclerView(act)
+        rv.layoutManager = LinearLayoutManager(act)
+        val ad = ChannelAdapter(
+            act,
+            { pos -> onPlay(ad.items, pos, "قنوات الرسيفر") },
+            { pos ->
+                val c = ad.items.getOrNull(pos)
                 if (c != null) {
                     AlertDialog.Builder(act).setTitle(c.name).setMessage(c.url)
-                        .setPositiveButton("تشغيل") { _, _ -> onPlay(list, pos, "قنوات الرسيفر") }
+                        .setPositiveButton("تشغيل") { _, _ -> onPlay(ad.items, pos, "قنوات الرسيفر") }
                         .setNeutralButton("نسخ الرابط") { _, _ ->
                             val cm = act.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                             cm.setPrimaryClip(ClipData.newPlainText("url", c.url))
                         }
                         .setNegativeButton("إغلاق", null).show()
                 }
-            })
-        }
-        (rv.adapter as ChannelAdapter).items = list
+            },
+            { c -> prefs.isFav(c.key("receiver")) },
+            { pos ->
+                val c = ad.items.getOrNull(pos)
+                if (c != null) {
+                    prefs.toggleFav(c.key("receiver"))
+                    ad.notifyItemChanged(pos)
+                    if (favOnly) ad.items = all.filter { prefs.isFav(it.key("receiver")) }
+                }
+            }
+        )
+        rv.adapter = ad
+        ad.items = all
+
         val wrap = LinearLayout(act).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(Ui.dp(act, 8), Ui.dp(act, 8), Ui.dp(act, 8), Ui.dp(act, 8))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
         }
-        wrap.addView(rv, LinearLayout.LayoutParams(MATCH, Ui.dp(act, 420)))
+        val filterBtn = Ui.button(act, "★ المفضلة")
+        filterBtn.setOnClickListener {
+            favOnly = !favOnly
+            ad.items = if (favOnly) all.filter { prefs.isFav(it.key("receiver")) } else all
+            filterBtn.text = if (favOnly) "★ المفضلة فقط" else "★ المفضلة"
+        }
+        wrap.addView(filterBtn, LinearLayout.LayoutParams(MATCH, WRAP).apply { bottomMargin = Ui.dp(act, 6) })
+        wrap.addView(rv, LinearLayout.LayoutParams(MATCH, Ui.dp(act, 400)))
         AlertDialog.Builder(act)
-            .setTitle("قنوات الرسيفر — " + list.size)
+            .setTitle("قنوات الرسيفر — " + all.size)
             .setView(wrap)
             .setNegativeButton("إغلاق", null)
             .show()

@@ -84,6 +84,7 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, Ui.dp(this@MainActivity, 9), 0, Ui.dp(this@MainActivity, 9))
                 setTextColor(Ui.DIM)
                 typeface = Typeface.DEFAULT_BOLD
+                isFocusable = true
                 setOnClickListener { pager.goTo(i) }
             }
             tabs.add(t)

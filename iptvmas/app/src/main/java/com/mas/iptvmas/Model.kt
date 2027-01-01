@@ -6,8 +6,12 @@ data class Channel(
     val url: String,
     val group: String = "",
     val num: Int = 0,
-    val logo: String = ""
-)
+    val logo: String = "",
+    val opts: List<String> = emptyList()
+) {
+    /** مفتاح ثابت للمفضلة: المصدر + الرابط. */
+    fun key(sourceId: String): String = sourceId + "|" + url
+}
 
 /** مصدر قنوات: Xtream أو رابط m3u أو ملف m3u أو رابط مباشر. */
 data class Source(

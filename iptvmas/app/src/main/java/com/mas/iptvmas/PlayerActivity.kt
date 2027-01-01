@@ -42,6 +42,12 @@ class PlayerActivity : AppCompatActivity() {
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
+    private lateinit var prefs: Prefs
+    private lateinit var settingsPanel: LinearLayout
+    private lateinit var cacheLabel: TextView
+    private lateinit var liveLabel: TextView
+    private lateinit var clockLabel: TextView
+    private lateinit var decodeLabel: TextView
     private lateinit var libVLC: LibVLC
     private lateinit var player: MediaPlayer
     private lateinit var vlcLayout: VLCVideoLayout
@@ -79,6 +85,7 @@ class PlayerActivity : AppCompatActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
 
+        prefs = Prefs(this)
         libVLC = LibVLC(this, ArrayList())
         player = MediaPlayer(libVLC)
         player.setEventListener { e ->
@@ -174,9 +181,11 @@ class PlayerActivity : AppCompatActivity() {
         listBtn.setOnClickListener { togglePanel() }
         val pipBtn = iconBtn("⧉")
         pipBtn.setOnClickListener { pip() }
+        val gearBtn = iconBtn("⚙")
+        gearBtn.setOnClickListener { toggleSettings() }
         val lockBtn = iconBtn("🔒")
         lockBtn.setOnClickListener { setLocked(true) }
-        for (b in listOf(prev, playBtn, next, muteBtn, aspect, listBtn, pipBtn, lockBtn)) {
+        for (b in listOf(prev, playBtn, next, muteBtn, aspect, listBtn, gearBtn, pipBtn, lockBtn)) {
             bottomBar.addView(b, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         }
         root.addView(bottomBar, FrameLayout.LayoutParams(MATCH, WRAP).apply { gravity = Gravity.BOTTOM })
@@ -221,7 +230,19 @@ class PlayerActivity : AppCompatActivity() {
 
         listView = RecyclerView(this).apply {
             layoutManager = LinearLayoutManager(this@PlayerActivity)
-            adapter = ChannelAdapter(this@PlayerActivity, { pos -> openFromPanel(pos) }, { pos -> openFromPanel(pos) })
+            adapter = ChannelAdapter(
+                this@PlayerActivity,
+                { pos -> openFromPanel(pos) },
+                { pos -> openFromPanel(pos) },
+                { ch -> prefs.isFav(ch.key(Playback.sourceId)) },
+                { pos ->
+                    val ch = adapter.items.getOrNull(pos)
+                    if (ch != null) {
+                        prefs.toggleFav(ch.key(Playback.sourceId))
+                        adapter.notifyItemChanged(pos)
+                    }
+                }
+            )
             setPadding(0, Ui.dp(this@PlayerActivity, 8), 0, Ui.dp(this@PlayerActivity, 8))
             clipToPadding = false
         }
@@ -230,6 +251,9 @@ class PlayerActivity : AppCompatActivity() {
 
         val panelWidth = (resources.displayMetrics.widthPixels * 0.36f).toInt()
         root.addView(panel, FrameLayout.LayoutParams(panelWidth, MATCH).apply { gravity = Gravity.END })
+
+        settingsPanel = buildSettings()
+        root.addView(settingsPanel, FrameLayout.LayoutParams(MATCH, MATCH).apply { gravity = Gravity.CENTER })
 
         setContentView(root)
         showBars()
@@ -288,9 +312,14 @@ class PlayerActivity : AppCompatActivity() {
         if (Lan.isPrivate(Uri.parse(c.url).host ?: "")) Lan.bindWifi(this)
         try {
             val m = Media(libVLC, Uri.parse(c.url))
-            m.setHWDecoderEnabled(true, false)
-            m.addOption(":network-caching=1500")
-            m.addOption(":live-caching=1500")
+            m.setHWDecoderEnabled(!prefs.swDecode, false)
+            m.addOption(":network-caching=" + prefs.cacheMs)
+            m.addOption(":live-caching=" + prefs.liveMs)
+            if (prefs.clockFix) {
+                m.addOption(":clock-jitter=0")
+                m.addOption(":clock-synchro=0")
+            }
+            for (o in c.opts) if (o.startsWith(":")) m.addOption(o)
             player.setMedia(m)
             m.release()
             player.play()
@@ -396,6 +425,146 @@ class PlayerActivity : AppCompatActivity() {
         hud.visibility = View.VISIBLE
         handler.removeCallbacks(hudTask)
         handler.postDelayed(hudTask, 1100)
+    }
+
+    private fun buildSettings(): LinearLayout {
+        val overlay = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(Color.parseColor("#CC000000"))
+            visibility = View.GONE
+            isClickable = true
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            background = Ui.round(this@PlayerActivity, Ui.CARD, Ui.ACCENT, 20)
+            setPadding(Ui.dp(this@PlayerActivity, 18), Ui.dp(this@PlayerActivity, 14), Ui.dp(this@PlayerActivity, 18), Ui.dp(this@PlayerActivity, 14))
+        }
+        card.addView(Ui.tv(this, "إعدادات التشغيل", 16f, Ui.TEXT, true))
+        card.addView(
+            Ui.tv(this, "الكاشينج والتأخير بيتطبقوا على القناة الحالية أول ما تدوس «تطبيق».", 11f, Ui.DIM)
+                .apply { setPadding(0, Ui.dp(this@PlayerActivity, 6), 0, Ui.dp(this@PlayerActivity, 10)) },
+            LinearLayout.LayoutParams(WRAP, WRAP)
+        )
+
+        fun row(label: String, minus: () -> Unit, plus: () -> Unit): Pair<LinearLayout, TextView> {
+            val r = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+            }
+            val t = Ui.tv(this, label, 12f, Ui.TEXT)
+            r.addView(t, LinearLayout.LayoutParams(0, WRAP, 1f))
+            val m = iconBtn("−")
+            m.setOnClickListener { minus() }
+            val p = iconBtn("+")
+            p.setOnClickListener { plus() }
+            r.addView(m, LinearLayout.LayoutParams(Ui.dp(this@PlayerActivity, 40), Ui.dp(this@PlayerActivity, 38)))
+            r.addView(p, LinearLayout.LayoutParams(Ui.dp(this@PlayerActivity, 40), Ui.dp(this@PlayerActivity, 38)).apply { marginStart = Ui.dp(this@PlayerActivity, 6) })
+            return r to t
+        }
+
+        val cacheRow = row("الكاشينج", {
+            prefs.cacheMs = prefs.cacheMs - 250
+            refreshSettings()
+        }, {
+            prefs.cacheMs = prefs.cacheMs + 250
+            refreshSettings()
+        })
+        cacheLabel = cacheRow.second
+        card.addView(cacheRow.first, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = Ui.dp(this@PlayerActivity, 6) })
+
+        val liveRow = row("تأخير البث", {
+            prefs.liveMs = prefs.liveMs - 250
+            refreshSettings()
+        }, {
+            prefs.liveMs = prefs.liveMs + 250
+            refreshSettings()
+        })
+        liveLabel = liveRow.second
+        card.addView(liveRow.first, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = Ui.dp(this@PlayerActivity, 6) })
+
+        clockLabel = Ui.button(this, "")
+        clockLabel.setOnClickListener {
+            prefs.clockFix = !prefs.clockFix
+            refreshSettings()
+        }
+        card.addView(clockLabel, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = Ui.dp(this@PlayerActivity, 10) })
+
+        decodeLabel = Ui.button(this, "")
+        decodeLabel.setOnClickListener {
+            prefs.swDecode = !prefs.swDecode
+            refreshSettings()
+        }
+        card.addView(decodeLabel, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = Ui.dp(this@PlayerActivity, 8) })
+
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val apply = Ui.button(this, "تطبيق", true)
+        apply.setOnClickListener {
+            settingsPanel.visibility = View.GONE
+            play(Playback.index)
+        }
+        val close = Ui.button(this, "إغلاق")
+        close.setOnClickListener { settingsPanel.visibility = View.GONE }
+        actions.addView(apply, LinearLayout.LayoutParams(0, WRAP, 1f))
+        actions.addView(close, LinearLayout.LayoutParams(0, WRAP, 1f).apply { marginStart = Ui.dp(this@PlayerActivity, 8) })
+        card.addView(actions, LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = Ui.dp(this@PlayerActivity, 14) })
+
+        overlay.addView(card, LinearLayout.LayoutParams(Ui.dp(this@PlayerActivity, 330), WRAP))
+        refreshSettings()
+        return overlay
+    }
+
+    private fun refreshSettings() {
+        cacheLabel.text = "الكاشينج: " + prefs.cacheMs + " ms"
+        liveLabel.text = "تأخير البث: " + prefs.liveMs + " ms"
+        clockLabel.text = "إصلاح التوقيت: " + if (prefs.clockFix) "مفعّل" else "متوقف"
+        decodeLabel.text = "فك الترميز: " + if (prefs.swDecode) "سوفت" else "هارد"
+    }
+
+    private fun toggleSettings() {
+        if (!::settingsPanel.isInitialized) return
+        val show = settingsPanel.visibility != View.VISIBLE
+        settingsPanel.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            refreshSettings()
+            handler.removeCallbacks(hideTask)
+        } else {
+            showBars()
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        when (keyCode) {
+            android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER -> {
+                if (settingsPanel.visibility == View.VISIBLE || panel.visibility == View.VISIBLE) return super.onKeyDown(keyCode, event)
+                if (bottomBar.visibility != View.VISIBLE) {
+                    showBars()
+                    return true
+                }
+            }
+            android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                togglePlay()
+                return true
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_LEFT -> {
+                if (bottomBar.visibility != View.VISIBLE) {
+                    step(-1)
+                    return true
+                }
+            }
+            android.view.KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                if (bottomBar.visibility != View.VISIBLE) {
+                    step(1)
+                    return true
+                }
+            }
+        }
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun showUrlInfo() {

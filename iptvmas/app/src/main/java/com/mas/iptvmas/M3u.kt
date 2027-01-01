@@ -8,6 +8,7 @@ object M3u {
         var group = ""
         var logo = ""
         var num = 0
+        val opts = ArrayList<String>()
         for (raw in text.lineSequence()) {
             val l = raw.trim().trim('\uFEFF', '\u200B')
             if (l.isEmpty()) continue
@@ -19,13 +20,26 @@ object M3u {
                 name = l.substringAfter(',', "").trim()
             } else if (l.startsWith("#EXTGRP", true)) {
                 group = l.substringAfter(':').trim()
+            } else if (l.startsWith("#EXTVLCOPT:", true)) {
+                val o = l.substringAfter(':').trim()
+                if (o.isNotEmpty()) opts.add(":" + o)
+            } else if (l.startsWith("#EXTHTTP:", true)) {
+                try {
+                    val j = org.json.JSONObject(l.substringAfter(':'))
+                    val ua = j.optString("User-Agent", "")
+                    if (ua.isNotBlank()) opts.add(":http-user-agent=" + ua)
+                    val ref = j.optString("Referer", "")
+                    if (ref.isNotBlank()) opts.add(":http-referrer=" + ref)
+                } catch (e: Exception) {
+                }
             } else if (!l.startsWith("#")) {
                 val n = name.ifBlank { l.substringAfterLast('/').substringBefore('?') }
-                out.add(Channel(n, l, group, num, logo))
+                out.add(Channel(n, l, group, num, logo, ArrayList(opts)))
                 name = ""
                 group = ""
                 logo = ""
                 num = 0
+                opts.clear()
             }
         }
         return out
@@ -44,6 +58,7 @@ object M3u {
             if (c.group.isNotBlank()) sb.append(" group-title=\"").append(c.group).append('"')
             if (c.logo.isNotBlank()) sb.append(" tvg-logo=\"").append(c.logo).append('"')
             sb.append(',').append(c.name).append('\n')
+            for (o in c.opts) if (o.startsWith(":")) sb.append("#EXTVLCOPT:").append(o.substring(1)).append('\n')
             sb.append(c.url).append('\n')
         }
         return sb.toString()

@@ -43,11 +43,18 @@ object Ui {
     fun pressed(ctx: Context, base: Int, accent: Int, radiusDp: Int = 14): StateListDrawable {
         val normal = round(ctx, base, shade(base, 1.7f), radiusDp)
         val down = round(ctx, shade(base, 0.7f), accent, radiusDp, 2)
+        val focused = round(ctx, shade(base, 1.35f), accent, radiusDp, 3)
         return StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_pressed), down)
+            addState(intArrayOf(android.R.attr.state_focused), focused)
             addState(intArrayOf(), normal)
         }
     }
+
+    /** هل الجهاز تلفاز أندرويد؟ */
+    fun isTv(ctx: Context): Boolean =
+        (ctx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_TYPE_MASK) ==
+            android.content.res.Configuration.UI_MODE_TYPE_TELEVISION
 
     fun tv(ctx: Context, text: String, size: Float, color: Int = TEXT, bold: Boolean = false): TextView =
         TextView(ctx).apply {
@@ -67,6 +74,7 @@ object Ui {
             setPadding(dp(ctx, 12), dp(ctx, 11), dp(ctx, 12), dp(ctx, 11))
             background = pressed(ctx, if (primary) ACCENT else CARD2, ACCENT, 14)
             isClickable = true
+            isFocusable = true
         }
 
     fun field(ctx: Context, hint: String, value: String = "", numeric: Boolean = false): EditText =
