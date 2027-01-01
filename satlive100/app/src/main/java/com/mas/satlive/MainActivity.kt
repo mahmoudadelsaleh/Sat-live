@@ -495,6 +495,12 @@ class MainActivity : AppCompatActivity() {
         }
         icoPlay = barIcon("⏸", 17f) { togglePlay() }
         icoBuf = barIcon("⏱", 17f) { bumpBuffer() }
+        icoBuf.setOnLongClickListener {
+            resetBuffer()
+            toast("تم تصفير البفر")
+            showTopBar()
+            true
+        }
         icoLock = barIcon("🔓", 17f) { setLocked(true) }
         topBar.addView(barIcon("📺") { togglePanel(0) }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("📻") { togglePanel(1) }, LinearLayout.LayoutParams(WRAP, WRAP))
@@ -599,9 +605,7 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(4), dp(4), dp(4), dp(4))
             setOnClickListener { openWhatsapp() }
         }, LinearLayout.LayoutParams(dp(40), dp(40)))
-        header.addView(hbtn("⚙", 24f, Color.WHITE) { showSettings() })
         header.addView(hbtn("☰", 26f, Color.WHITE) { showMenu() })
-        header.addView(hbtn("⏻", 22f, Color.parseColor("#EF5350")) { confirmExit() })
         root.addView(videoBox, LinearLayout.LayoutParams(MATCH, dp(230)))
 
         // لوحة التحكم
@@ -1526,7 +1530,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun bumpBuffer() {
         if (store.bufBoost >= 10) {
-            toast("وصلت للحد الأقصى: ١٠ ضغطات (+١٠ ثوانٍ)")
+            resetBuffer()
+            toast("تصفير البفر بعد ١٠ ضغطات")
             return
         }
         store.bufBoost = store.bufBoost + 1
@@ -1632,7 +1637,6 @@ class MainActivity : AppCompatActivity() {
         val fHost = field("آيبي الرسيفر", store.host)
         val fSp = field("بورت البث", store.streamPort.toString(), num)
         val fWp = field("بورت صفحة الرسيفر", store.webPort.toString(), num)
-        val fPath = field("مسار صفحة الرسيفر (مثل /m/Login.htm)", store.webPath)
         val fUser = field("اليوزر", store.user)
         val fPass = field("الباسورد", store.pass)
         val fBuf = field("حجم البفر (مللي ثانية)", store.bufferMs.toString(), num)
@@ -1684,6 +1688,12 @@ class MainActivity : AppCompatActivity() {
                 if (t.isNullOrBlank()) toast("لا يوجد نص منسوخ") else importM3u(t)
             }
         })
+        ll.addView(MaterialButton(this).apply {
+            text = "⏻ إغلاق البرنامج"
+            setBackgroundColor(Color.parseColor("#B71C1C"))
+            setTextColor(Color.WHITE)
+            setOnClickListener { settingsDialog?.dismiss(); confirmExit() }
+        })
         settingsDialog = AlertDialog.Builder(this)
             .setTitle("الإعدادات")
             .setView(ScrollView(this).apply { addView(ll) })
@@ -1691,7 +1701,6 @@ class MainActivity : AppCompatActivity() {
                 store.host = fHost.text.toString()
                 store.streamPort = fSp.text.toString().toIntOrNull() ?: 9891
                 store.webPort = fWp.text.toString().toIntOrNull() ?: 9890
-                store.webPath = fPath.text.toString().ifBlank { "/" }
                 store.user = fUser.text.toString()
                 store.pass = fPass.text.toString()
                 store.bufferMs = (fBuf.text.toString().toIntOrNull() ?: 3000).coerceIn(300, 20000)

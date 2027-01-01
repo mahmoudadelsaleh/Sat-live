@@ -8,7 +8,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.mas.satlive"
+        applicationId = "com.mas.satipmas"
         minSdk = 26
         targetSdk = 34
         versionCode = 11

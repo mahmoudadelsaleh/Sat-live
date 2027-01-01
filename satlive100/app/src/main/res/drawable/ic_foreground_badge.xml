@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_foreground" />
+    <item
+        android:width="26dp"
+        android:height="26dp"
+        android:bottom="21dp"
+        android:right="21dp"
+        android:gravity="bottom|end">
+        <bitmap android:src="@drawable/dev_photo_round" android:gravity="fill" />
+    </item>
+</layer-list>
