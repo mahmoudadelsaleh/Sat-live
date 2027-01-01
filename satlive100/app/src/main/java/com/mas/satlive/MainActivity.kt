@@ -328,8 +328,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var icoBuf: TextView
     private lateinit var icoLock: TextView
     private lateinit var remoteAdapter: ChannelAdapter
-    private lateinit var remoteChipTv: TextView
-    private lateinit var remoteChipRadio: TextView
     private var remoteListMode = 0
     private var currentPage = 0
     private var licState: License.State? = null
@@ -687,7 +685,6 @@ class MainActivity : AppCompatActivity() {
             override fun miniPlaying(): Boolean = started && !stopped
             override fun onListMode(mode: Int) {
                 remoteListMode = mode
-                updateRemoteChips()
                 refreshList()
             }
         })
@@ -705,7 +702,6 @@ class MainActivity : AppCompatActivity() {
             adapter = remoteAdapter
         }, LinearLayout.LayoutParams(MATCH, 0, 1f))
         remotePage.attachLists(rl)
-        updateRemoteChips()
 
         tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL

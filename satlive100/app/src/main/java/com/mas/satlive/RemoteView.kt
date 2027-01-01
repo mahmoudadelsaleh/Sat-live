@@ -62,8 +62,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun onCurrent(cur: CurChannel?)
         fun streaming(): Boolean
         fun onMiniTap()
-        fun miniPlaying()
-        fun onListMode(mode: Int): Boolean
+        fun miniPlaying(): Boolean
+        fun onListMode(mode: Int)
     }
 
     private val store = Store(act.applicationContext)
