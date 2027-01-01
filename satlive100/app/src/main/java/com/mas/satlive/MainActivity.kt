@@ -338,6 +338,22 @@ class MainActivity : AppCompatActivity() {
     private lateinit var remotePage: RemoteView
     private lateinit var btnOrient: TextView
     private lateinit var iptvPage: IptvPage
+    private lateinit var radioScreen: FrameLayout
+    private lateinit var visualizer: VisualizerView
+    private lateinit var levelBar: ProgressBar
+    private lateinit var radioMicHint: TextView
+    private val audioTap = AudioTap()
+    private var micAsked = false
+
+    private val askMic = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            radioMicHint.visibility = View.GONE
+            if (radioScreen.visibility == View.VISIBLE) audioTap.start()
+        } else {
+            radioMicHint.text = "المؤشرات محتاجة إذن الميكروفون من إعدادات التطبيق"
+            radioMicHint.visibility = View.VISIBLE
+        }
+    }
     private lateinit var activationPage: ActivationPage
     private lateinit var remotesPage: ScrollView
     private val tabViews = ArrayList<TextView>()
@@ -478,6 +494,32 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         videoBox.addView(hud, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+        // ───── شاشة الراديو: صورة المطور + شريط بعرض الشاشة + مؤشر صوت حقيقي ─────
+        radioScreen = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0B12"))
+            visibility = View.GONE
+        }
+        visualizer = VisualizerView(this)
+        radioScreen.addView(visualizer, FrameLayout.LayoutParams(MATCH, MATCH))
+        radioScreen.addView(android.widget.ImageView(this).apply {
+            setImageResource(R.drawable.dev_photo_round)
+            scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+        }, FrameLayout.LayoutParams(dp(120), dp(120), Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(24) })
+        levelBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 100
+            progressTintList = android.content.res.ColorStateList.valueOf(Color.parseColor("#FFB74D"))
+        }
+        radioScreen.addView(levelBar, FrameLayout.LayoutParams(MATCH, dp(10), Gravity.BOTTOM).apply { bottomMargin = dp(30) })
+        radioMicHint = TextView(this).apply {
+            text = "اسمح بالميكروفون تتحرك المؤشرات على الصوت الحقيقي"
+            textSize = 11f
+            setTextColor(Color.parseColor("#9E9E9E"))
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+        }
+        radioScreen.addView(radioMicHint, FrameLayout.LayoutParams(MATCH, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(46) })
+        videoBox.addView(radioScreen, FrameLayout.LayoutParams(MATCH, MATCH))
+
         // ───── شريط الأيقونات الصغيرة: يظهر ٣ ثوانٍ عند لمس الشاشة ثم يختفي ─────
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -512,6 +554,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(icoPlay, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(icoBuf, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("⛶", 17f) { cycleScale() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("◈", 17f) { visualizer.cycleShape(); toast("المؤشر: " + visualizer.shapeName) }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(icoLock, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("✕", 17f) { pager.currentItem = 0 }, LinearLayout.LayoutParams(WRAP, WRAP))
         videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
@@ -728,6 +771,14 @@ class MainActivity : AppCompatActivity() {
         })
         vlcMini = VLCVideoLayout(this)
         remotePage.attachMini(vlcMini)
+        audioTap.onSpectrum = { d ->
+            runOnUiThread {
+                visualizer.push(d)
+                var sum = 0f
+                for (v in d) sum += v
+                levelBar.progress = ((sum / d.size) * 130f).toInt().coerceIn(0, 100)
+            }
+        }
 
         // قنوات ومحطات تحت زر لون الريموت في تاب الريموت
         val rl = LinearLayout(this).apply {
@@ -832,6 +883,7 @@ class MainActivity : AppCompatActivity() {
         super.onStop()
         started = false
         watchHandler.removeCallbacks(rxWatch)
+        audioTap.stop()
         stopPlayback()
         player.detachViews()
         videoTarget = -1
@@ -1430,11 +1482,13 @@ class MainActivity : AppCompatActivity() {
         spinner.visibility = View.VISIBLE
         updatePlayButtons()
         adapter.setCurrent(ch.idx)
+        updateRadioScreen()
     }
 
     private fun stopPlayback() {
         stopped = true
         playingUrl = ""
+        updateRadioScreen()
         handler.removeCallbacksAndMessages(null)
         player.stop()
         updatePlayButtons()
@@ -1750,6 +1804,27 @@ class MainActivity : AppCompatActivity() {
             enterVideoFullscreen(true)
         }
         useVideoSurface(0)
+    }
+
+    /** شاشة الراديو تظهر لما تكون القناة الشغالة محطة راديو. */
+    private fun updateRadioScreen() {
+        val show = !stopped && current?.radio == true
+        radioScreen.visibility = if (show) View.VISIBLE else View.GONE
+        if (show) {
+            if (AudioTap.hasPermission(this)) {
+                radioMicHint.visibility = View.GONE
+                audioTap.start()
+            } else {
+                radioMicHint.visibility = View.VISIBLE
+                if (!micAsked) {
+                    micAsked = true
+                    askMic.launch(android.Manifest.permission.RECORD_AUDIO)
+                }
+            }
+        } else {
+            audioTap.stop()
+            radioMicHint.visibility = View.GONE
+        }
     }
 
     /** ينقل صورة المشغل بين نافذة المشاهدة الكبيرة والنافذة الصغيرة (0 كبيرة، 1 صغيرة). */
