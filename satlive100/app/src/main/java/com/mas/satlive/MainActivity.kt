@@ -566,6 +566,7 @@ class MainActivity : AppCompatActivity() {
         icoLock = barIcon("🔓", 17f) { setLocked(true) }
         topBar.addView(barIcon("📺") { togglePanel(0) }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("📻") { togglePanel(1) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("📡") { togglePanel(2) }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("▼", 17f) { step(-1) }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(barIcon("▲", 17f) { step(1) }, LinearLayout.LayoutParams(WRAP, WRAP))
         topBar.addView(icoPlay, LinearLayout.LayoutParams(WRAP, WRAP))
@@ -1052,6 +1053,9 @@ class MainActivity : AppCompatActivity() {
         val shown = when (panelMode) {
             1 -> src.filter { it.radio }
             0 -> src.filter { !it.radio || it.idx == 0 }
+            2 -> store.iptvList.withIndex()
+                .map { (i, c) -> Channel(200000 + i, c.name, -1, -1, -1, false, c.link) }
+                .filter { filter.isBlank() || it.name.contains(filter, true) }
             else -> src
         }
         adapter.submit(shown, rates, store.thresholdKbps, current?.idx ?: -1)
@@ -1864,8 +1868,15 @@ class MainActivity : AppCompatActivity() {
             return
         }
         panelMode = mode
-        sideTitle.text = if (mode == 1) "محطات الراديو" else "قنوات الرسيفر"
+        sideTitle.text = when (mode) {
+            1 -> "محطات الراديو"
+            2 -> "قنوات IPTV"
+            else -> "قنوات الرسيفر"
+        }
         catFilter = if (mode == 1) 8 else -1
+        if (mode == 2 && store.iptvList.isEmpty()) {
+            toast("لا توجد قنوات IPTV — أضفها من تاب IPTV")
+        }
         updateChips()
         refreshList()
         sidePanel.visibility = View.VISIBLE
