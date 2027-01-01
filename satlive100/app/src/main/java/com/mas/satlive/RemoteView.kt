@@ -61,6 +61,8 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         fun remoteVisible(): Boolean
         fun onCurrent(cur: CurChannel?)
         fun streaming(): Boolean
+        fun onMiniTap()
+        fun miniPlaying(): Boolean
     }
 
     private val store = Store(act.applicationContext)
@@ -73,8 +75,9 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     private var currentName = ""
     private var muted = false
 
-    private lateinit var logoImg: ImageView
     private lateinit var logoInitial: TextView
+    private lateinit var miniHost: FrameLayout
+    private lateinit var miniHint: TextView
     private lateinit var tvName: TextView
     private lateinit var tvNum: TextView
     private lateinit var tvFreq: TextView
@@ -303,19 +306,26 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         }
         fun lp(top: Int = 6) = LinearLayout.LayoutParams(MATCH, WRAP).apply { topMargin = dp(top) }
 
-        val logoBox = FrameLayout(act).apply {
-            background = grad(hex("#2A2C42"), hex("#1A1B2A"), hex("#4A4D70"), true, 0)
+        // نافذة المشاهدة السريعة: مشغل صغير في مكان أيقونة الرسيفر — لمسة توقف، ولمسة تعمل
+        val miniBox = FrameLayout(act).apply {
+            background = grad(hex("#000000"), hex("#000000"), hex("#4A4D70"), false, 12)
+            setOnClickListener { host.onMiniTap() }
         }
-        logoImg = ImageView(act).apply { scaleType = ImageView.ScaleType.FIT_CENTER; setPadding(dp(10), dp(10), dp(10), dp(10)) }
-        logoInitial = TextView(act).apply { textSize = 28f; setTextColor(Color.WHITE); gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD }
-        logoBox.addView(logoImg, FrameLayout.LayoutParams(MATCH, MATCH))
-        logoBox.addView(logoInitial, FrameLayout.LayoutParams(MATCH, MATCH))
-        logoBox.setOnLongClickListener {
-            if (currentName.isNotEmpty()) host.requestLogo(currentName)
-            true
+        miniHost = FrameLayout(act)
+        miniBox.addView(miniHost, FrameLayout.LayoutParams(MATCH, MATCH))
+        logoInitial = TextView(act).apply {
+            textSize = 20f; setTextColor(Color.parseColor("#666A80")); gravity = Gravity.CENTER
+            typeface = Typeface.DEFAULT_BOLD; text = "📺"
         }
-        col.addView(logoBox, LinearLayout.LayoutParams(dp(76), dp(76)))
-        col.addView(txt(8f, Color.GRAY).apply { text = "اضغط مطولاً على الشعار لتغييره" }, lp(2))
+        miniBox.addView(logoInitial, FrameLayout.LayoutParams(MATCH, MATCH))
+        miniHint = TextView(act).apply {
+            text = "▶"; textSize = 24f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            background = UiKit.grad(act, Color.parseColor("#66000000"), Color.parseColor("#66000000"), Color.TRANSPARENT, false, 12)
+            visibility = View.GONE
+        }
+        miniBox.addView(miniHint, FrameLayout.LayoutParams(MATCH, MATCH))
+        col.addView(miniBox, LinearLayout.LayoutParams(MATCH, dp(78)))
+        col.addView(txt(8f, Color.GRAY).apply { text = "لمسة توقف · لمسة تعمل" }, lp(2))
 
         tvName = txt(15f, Color.WHITE, true).apply { maxLines = 3 }
         col.addView(tvName, lp(8))
@@ -384,15 +394,20 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
     fun refreshLogo() { setLogo(currentName) }
 
     private fun setLogo(name: String) {
-        val bmp = if (name.isEmpty()) null else LogoStore.load(act, name)
-        if (bmp != null) {
-            logoImg.setImageBitmap(bmp)
-            logoInitial.visibility = View.GONE
-        } else {
-            logoImg.setImageDrawable(null)
-            logoInitial.visibility = View.VISIBLE
-            logoInitial.text = name.trim().firstOrNull { it.isLetterOrDigit() }?.toString() ?: "•"
-        }
+        logoInitial.visibility = if (host.miniPlaying()) View.GONE else View.VISIBLE
+        logoInitial.text = name.trim().firstOrNull { it.isLetterOrDigit() }?.toString() ?: "📺"
+    }
+
+    /** يوضع مشغل الفيديو المصغّر داخل النافذة الصغيرة. */
+    fun attachMini(v: View) {
+        miniHost.removeAllViews()
+        miniHost.addView(v, FrameLayout.LayoutParams(MATCH, MATCH))
+    }
+
+    /** يعرض ▶ على النافذة الصغيرة لما يكون البث واقف. */
+    fun setMiniPlaying(playing: Boolean) {
+        miniHint.visibility = if (playing) View.GONE else View.VISIBLE
+        logoInitial.visibility = if (playing) View.GONE else View.VISIBLE
     }
 
     private fun applyCurrent(cur: CurChannel?) {

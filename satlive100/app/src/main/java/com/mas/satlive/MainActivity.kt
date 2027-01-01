@@ -315,6 +315,18 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pager: SimplePager
     private lateinit var remotePage: RemoteView
     private lateinit var btnOrient: TextView
+    private lateinit var vlcMini: VLCVideoLayout
+    private var videoTarget = -1
+    private lateinit var topBar: LinearLayout
+    private lateinit var lockBadge: TextView
+    private lateinit var sidePanel: FrameLayout
+    private lateinit var sideTitle: TextView
+    private lateinit var panelAdapter: ChannelAdapter
+    private lateinit var panelList: RecyclerView
+    private var panelMode = -1
+    private lateinit var icoPlay: TextView
+    private lateinit var icoBuf: TextView
+    private lateinit var icoLock: TextView
     private var currentPage = 0
     private var licState: License.State? = null
     private var overlay: FrameLayout? = null
@@ -430,6 +442,99 @@ class MainActivity : AppCompatActivity() {
             setPadding(dp(16), dp(8), dp(16), dp(8))
         }
         videoBox.addView(hud, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply { topMargin = dp(10) })
+        // ───── شريط الأيقونات الصغيرة: يظهر ٣ ثوانٍ عند لمس الشاشة ثم يختفي ─────
+        topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(6), dp(4), dp(6), dp(4))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#CC000000"), Color.parseColor("#55000000"), Color.TRANSPARENT, false, 0)
+            visibility = View.GONE
+        }
+        fun barIcon(t: String, size: Float = 19f, a: () -> Unit): TextView = TextView(this).apply {
+            text = t; textSize = size; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(9), dp(5), dp(9), dp(5))
+            setOnClickListener {
+                performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+                a()
+                showTopBar()
+            }
+        }
+        icoPlay = barIcon("⏸", 17f) { togglePlay() }
+        icoBuf = barIcon("⏱", 17f) { bumpBuffer() }
+        icoLock = barIcon("🔓", 17f) { setLocked(true) }
+        topBar.addView(barIcon("📺") { togglePanel(0) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("📻") { togglePanel(1) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("▼", 17f) { step(-1) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("▲", 17f) { step(1) }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(icoPlay, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(icoBuf, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("⛶", 17f) { cycleScale() }, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(icoLock, LinearLayout.LayoutParams(WRAP, WRAP))
+        topBar.addView(barIcon("✕", 17f) { pager.currentItem = 0 }, LinearLayout.LayoutParams(WRAP, WRAP))
+        videoBox.addView(topBar, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.TOP or Gravity.START))
+
+        lockBadge = TextView(this).apply {
+            text = "🔒"; textSize = 20f; setTextColor(Color.WHITE); alpha = 0.4f
+            setPadding(dp(14), dp(6), dp(14), dp(6)); visibility = View.GONE
+            setOnClickListener { toast("اضغط مطولاً على القفل لفتحه") }
+            setOnLongClickListener { setLocked(false); true }
+        }
+        videoBox.addView(lockBadge, FrameLayout.LayoutParams(WRAP, WRAP, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply { bottomMargin = dp(12) })
+
+        // اللوحة الجانبية الشفافة (٣٠٪ من العرض) لقنوات الرسيفر أو محطات الراديو
+        sidePanel = object : FrameLayout(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                val full = MeasureSpec.getSize(w)
+                super.onMeasure(MeasureSpec.makeMeasureSpec((full * 0.30f).toInt(), MeasureSpec.EXACTLY), h)
+            }
+        }.apply {
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#E6000000"), Color.parseColor("#CC000000"), Color.parseColor("#40FFFFFF"), false, 0)
+            visibility = View.GONE
+        }
+        val sideCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val sideHead = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
+        sideTitle = TextView(this).apply {
+            text = "قنوات الرسيفر"; textSize = 12f; setTextColor(Color.parseColor("#FFB74D")); typeface = Typeface.DEFAULT_BOLD
+        }
+        sideHead.addView(sideTitle, LinearLayout.LayoutParams(0, WRAP, 1f))
+        sideHead.addView(TextView(this).apply {
+            text = "✕"; textSize = 15f; setTextColor(Color.WHITE); setPadding(dp(8), 0, dp(8), 0)
+            setOnClickListener { togglePanel(panelMode) }
+        }, LinearLayout.LayoutParams(WRAP, WRAP))
+        sideCol.addView(sideHead, LinearLayout.LayoutParams(MATCH, WRAP))
+        sideCol.addView(EditText(this).apply {
+            hint = "بحث"; setHintTextColor(Color.GRAY); setTextColor(Color.WHITE); setSingleLine(); textSize = 12f
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { filter = s?.toString() ?: ""; refreshList() }
+            })
+        }, LinearLayout.LayoutParams(MATCH, WRAP))
+        val quick = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun qchip(label: String, code: Int): TextView = TextView(this).apply {
+            text = label; textSize = 11f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(dp(8), dp(4), dp(8), dp(4))
+            background = UiKit.grad(this@MainActivity, Color.parseColor("#3A3D5C"), Color.parseColor("#262840"), Color.parseColor("#55587A"), false, 16)
+            setOnClickListener { catFilter = code; updateChips(); refreshList() }
+        }
+        quick.addView(qchip("الكل", -1), LinearLayout.LayoutParams(0, WRAP, 1f))
+        quick.addView(qchip("★", 9), LinearLayout.LayoutParams(0, WRAP, 1f))
+        quick.addView(qchip("📻", 8), LinearLayout.LayoutParams(0, WRAP, 1f))
+        sideCol.addView(quick, LinearLayout.LayoutParams(MATCH, WRAP))
+        panelAdapter = ChannelAdapter()
+        panelList = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@MainActivity)
+            adapter = panelAdapter
+        }
+        sideCol.addView(panelList, LinearLayout.LayoutParams(MATCH, 0, 1f))
+        sidePanel.addView(sideCol, FrameLayout.LayoutParams(MATCH, MATCH))
+        videoBox.addView(sidePanel, FrameLayout.LayoutParams(WRAP, MATCH, Gravity.END))
+
         setupGestures()
         btnPrevOv = TextView(this).apply {
             text = "‹"; textSize = 48f; setTextColor(Color.WHITE); visibility = View.GONE
@@ -574,7 +679,11 @@ class MainActivity : AppCompatActivity() {
             override fun remoteVisible(): Boolean = started
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
             override fun streaming(): Boolean = viewerOpened && !stopped
+            override fun onMiniTap() { togglePlay() }
+            override fun miniPlaying(): Boolean = started && !stopped
         })
+        vlcMini = VLCVideoLayout(this)
+        remotePage.attachMini(vlcMini)
 
         tabs = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -615,6 +724,7 @@ class MainActivity : AppCompatActivity() {
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (locked) toast("الشاشة مقفلة: اضغط مطولاً على 🔒 لفتحها")
+                else if (currentPage == 1) pager.currentItem = 0
                 else if (fullscreen) toggleFullscreen() else confirmExit()
             }
         })
@@ -630,10 +740,11 @@ class MainActivity : AppCompatActivity() {
         }
         if (lic.kind == "trial") toast("تجربة مجانية: " + License.remaining(lic))
         started = true
+        viewerOpened = true
         watchHandler.removeCallbacks(rxWatch)
         watchHandler.postDelayed(rxWatch, 60_000)
-        player.attachViews(vlcLayout, null, false, false)
-        applyScale()
+        videoTarget = -1
+        useVideoSurface(if (fullscreen) 0 else 1)
         if (!scanning) current?.let { play(it) }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else { checkReceiverOnStart(); syncCurrentFromReceiver() }
@@ -645,6 +756,7 @@ class MainActivity : AppCompatActivity() {
         watchHandler.removeCallbacks(rxWatch)
         stopPlayback()
         player.detachViews()
+        videoTarget = -1
     }
 
     override fun onDestroy() {
@@ -656,10 +768,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onConfigurationChanged(c: Configuration) {
         super.onConfigurationChanged(c)
-        if (currentPage == 1 && store.orientMode == 0) {
-            if (c.orientation == Configuration.ORIENTATION_LANDSCAPE) enterVideoFullscreen(false)
-            else if (fullscreen) exitVideoFullscreen()
-        }
+        if (currentPage == 1 && !fullscreen) enterVideoFullscreen(false)
+        useVideoSurface(if (currentPage == 1) 0 else 1)
     }
 
     // ───── التشغيل ─────
@@ -752,7 +862,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshList() {
-        adapter.submit(items(), rates, store.thresholdKbps, current?.idx ?: -1)
+        val src = items()
+        val shown = when (panelMode) {
+            1 -> src.filter { it.radio }
+            0 -> src.filter { !it.radio || it.idx == 0 }
+            else -> src
+        }
+        adapter.submit(shown, rates, store.thresholdKbps, current?.idx ?: -1)
+        if (::panelAdapter.isInitialized) panelAdapter.submit(shown, rates, store.thresholdKbps, current?.idx ?: -1)
     }
 
     private fun copyText(t: String) {
@@ -1042,6 +1159,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun updatePlayButtons() {
         btnPlayPanel.text = if (stopped) "▶ تشغيل" else "⏹ إيقاف"
+        if (::icoPlay.isInitialized) icoPlay.text = if (stopped) "▶" else "⏸"
+        if (::remotePage.isInitialized) remotePage.setMiniPlaying(!stopped)
     }
 
     /** إيقاف/تشغيل البث يدوياً: بعد الإيقاف لا يعيد التطبيق تشغيله تلقائياً. */
@@ -1120,6 +1239,7 @@ class MainActivity : AppCompatActivity() {
         setBars(false)
         if (forceLandscape) requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         btnPlay.alpha = playBaseAlpha()
+        useVideoSurface(0)
     }
 
     private fun exitVideoFullscreen() {
@@ -1136,6 +1256,7 @@ class MainActivity : AppCompatActivity() {
         remotePage.visibility = View.VISIBLE
         setBars(true)
         btnPlay.alpha = playBaseAlpha()
+        useVideoSurface(1)
     }
 
     private val scaleTypes = arrayOf(
@@ -1160,27 +1281,40 @@ class MainActivity : AppCompatActivity() {
         window.decorView.postDelayed(hudHide, 800)
     }
 
+    private val hideTop = Runnable { if (topBar.visibility == View.VISIBLE) topBar.visibility = View.GONE }
+
     private fun setControls(show: Boolean) {
         val rest = show && !locked
-        btnLock.visibility = if (show) View.VISIBLE else View.INVISIBLE
-        btnFull.visibility = if (rest) View.VISIBLE else View.INVISIBLE
-        btnAspect.visibility = if (rest) View.VISIBLE else View.INVISIBLE
-        val ov = if (!fullscreen) View.GONE else if (rest) View.VISIBLE else View.INVISIBLE
-        btnPrevOv.visibility = ov
-        btnNextOv.visibility = ov
+        topBar.visibility = if (rest) View.VISIBLE else View.GONE
+        topBar.alpha = 1f
+        lockBadge.visibility = if (locked) View.VISIBLE else View.GONE
+        btnLock.visibility = View.GONE
+        btnFull.visibility = View.GONE
+        btnAspect.visibility = View.GONE
+        btnPrevOv.visibility = View.GONE
+        btnNextOv.visibility = View.GONE
+    }
+
+    private fun showTopBar() {
+        if (locked) { lockBadge.visibility = View.VISIBLE; return }
+        topBar.visibility = View.VISIBLE
+        topBar.alpha = 1f
+        window.decorView.removeCallbacks(hideTop)
+        window.decorView.postDelayed(hideTop, 3000)
     }
 
     private fun showControls() {
         setControls(true)
-        window.decorView.removeCallbacks(hideControls)
-        if (fullscreen || locked) window.decorView.postDelayed(hideControls, 3000)
+        window.decorView.removeCallbacks(hideTop)
+        window.decorView.postDelayed(hideTop, 3000)
     }
 
     private fun setLocked(v: Boolean) {
         locked = v
-        btnLock.text = if (v) "🔒" else "🔓"
+        icoLock.text = if (v) "🔒" else "🔓"
         pager.isUserInputEnabled = !v && !fullscreen
-        showControls()
+        if (v) { topBar.visibility = View.GONE; lockBadge.visibility = View.VISIBLE }
+        else { lockBadge.visibility = View.GONE; showControls() }
         toast(if (v) "تم قفل لمس الشاشة" else "تم فتح القفل")
     }
 
@@ -1273,6 +1407,7 @@ class MainActivity : AppCompatActivity() {
     private fun updateBufLabel() {
         val total = (store.bufferMs + store.bufBoost * 1000) / 1000.0
         btnBuf.text = "بفر +١ث   (${store.bufBoost}/10 • ${String.format(Locale.US, "%.1f", total)}ث)"
+        if (::icoBuf.isInitialized) icoBuf.text = "⏱" + store.bufBoost
     }
 
     private fun bumpBuffer() {
@@ -1303,16 +1438,45 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun applyOrientationForPage() {
-        if (fullscreen) return
         if (currentPage == 0) {
+            if (fullscreen) exitVideoFullscreen()
             requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            useVideoSurface(1)
             return
         }
-        when (store.orientMode) {
-            1 -> enterVideoFullscreen(true)
-            2 -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
-            else -> requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        if (store.orientMode == 2) {
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            if (fullscreen) exitVideoFullscreen()
+        } else if (!fullscreen) {
+            enterVideoFullscreen(true)
         }
+        useVideoSurface(0)
+    }
+
+    /** ينقل صورة المشغل بين نافذة المشاهدة الكبيرة والنافذة الصغيرة (0 كبيرة، 1 صغيرة). */
+    private fun useVideoSurface(target: Int) {
+        if (videoTarget == target) return
+        videoTarget = target
+        if (!started) return
+        try { player.detachViews() } catch (e: Exception) { }
+        val v = if (target == 1) vlcMini else vlcLayout
+        try { player.attachViews(v, null, false, false); applyScale() } catch (e: Exception) { }
+    }
+
+    /** فتح/غلق اللوحة الجانبية: 0 قنوات الرسيفر، 1 محطات الراديو. */
+    private fun togglePanel(mode: Int) {
+        if (sidePanel.visibility == View.VISIBLE && panelMode == mode) {
+            sidePanel.visibility = View.GONE
+            panelMode = -1
+            refreshList()
+            return
+        }
+        panelMode = mode
+        sideTitle.text = if (mode == 1) "محطات الراديو" else "قنوات الرسيفر"
+        catFilter = if (mode == 1) 8 else -1
+        updateChips()
+        refreshList()
+        sidePanel.visibility = View.VISIBLE
     }
 
     private fun updateHeader(cur: CurChannel?) {
