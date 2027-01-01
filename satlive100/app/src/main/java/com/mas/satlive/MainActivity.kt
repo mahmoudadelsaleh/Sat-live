@@ -1022,7 +1022,7 @@ class MainActivity : AppCompatActivity() {
     private fun importRadio(silent: Boolean = false) {
         if (!silent) toast("جارٍ تحويل الرسيفر لوضع الراديو… قد تتغير شاشة التلفاز لحظات")
         val resume = started && !stopped
-        if (resume) stopPlayback()
+        if (resume) runOnUiThread { stopPlayback() }
         thread {
             val dbg = StringBuilder()
             val list = try { ReceiverApi.shared(this).fetchRadio(dbg) } catch (e: Exception) { dbg.append(e.javaClass.simpleName); emptyList() }
@@ -1067,6 +1067,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     hdrSub.text = "${store.host} • غير متصل"
                     toast("لم أجد الرسيفر على الشبكة")
+                    if (!scanning) current?.let { play(it) }
                 }
                 return@thread
             }
