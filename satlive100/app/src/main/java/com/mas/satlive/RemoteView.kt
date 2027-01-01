@@ -341,25 +341,23 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         col.addView(miniBox, LinearLayout.LayoutParams(MATCH, dp(78)))
         col.addView(txt(8f, Color.GRAY).apply { text = "لمسة توقف · لمسة تعمل" }, lp(2))
 
+        // الاسم والرقم والتردد والقمر والصوت بتتحدّث في الخلفية لكن مش معروضة تحت النافذة المصغرة
         tvName = txt(15f, Color.WHITE, true).apply { maxLines = 3 }
-        col.addView(tvName, lp(8))
-        tvNum = txt(12f, hex("#CFD0DA")); col.addView(tvNum, lp(6))
-        tvFreq = txt(12f, hex("#CFD0DA")); col.addView(tvFreq, lp(4))
-        tvSat = txt(12f, hex("#CFD0DA")); col.addView(tvSat, lp(4))
-
-        tvVol = txt(11f, hex("#CFD0DA")); col.addView(tvVol, lp(12))
+        tvNum = txt(12f, hex("#CFD0DA"))
+        tvFreq = txt(12f, hex("#CFD0DA"))
+        tvSat = txt(12f, hex("#CFD0DA"))
+        tvVol = txt(11f, hex("#CFD0DA"))
         volBar = ProgressBar(act, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 32
             progressTintList = ColorStateList.valueOf(theme.accent)
         }
-        col.addView(volBar, LinearLayout.LayoutParams(MATCH, dp(10)).apply { topMargin = dp(4) })
 
         col.addView(TextView(act).apply {
             text = "🎨 لون الريموت"; textSize = 12f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             background = keyBg(hex("#34364F"), 40)
             setPadding(dp(8), dp(8), dp(8), dp(8))
             setOnClickListener { cycleTheme() }
-        }, lp(12))
+        }, lp(8))
 
         val modeRow = LinearLayout(act).apply {
             orientation = LinearLayout.HORIZONTAL
