@@ -209,7 +209,7 @@ class Store(ctx: Context) {
                     )
                 }
             }
-            return if (l.isEmpty()) (1..7).map { Channel(it, "CHANNEL$it") } else l
+            return l
         }
         set(v) {
             ps("channels", v.joinToString("\n") {
@@ -608,7 +608,7 @@ class MainActivity : AppCompatActivity() {
         selectTab(0)
 
         val last = store.lastIdx
-        current = allChannels().firstOrNull { it.idx == last } ?: store.channels.first()
+        current = allChannels().firstOrNull { it.idx == last } ?: store.channels.firstOrNull()
         refreshList()
         applyOrientationForPage()
 
@@ -630,16 +630,19 @@ class MainActivity : AppCompatActivity() {
         }
         if (lic.kind == "trial") toast("تجربة مجانية: " + License.remaining(lic))
         started = true
+        watchHandler.removeCallbacks(rxWatch)
+        watchHandler.postDelayed(rxWatch, 60_000)
         player.attachViews(vlcLayout, null, false, false)
         applyScale()
         if (!scanning) current?.let { play(it) }
         refreshTvInfo()
-        if (!startupDone) { startupDone = true; startupFlow() } else checkReceiverOnStart()
+        if (!startupDone) { startupDone = true; startupFlow() } else { checkReceiverOnStart(); syncCurrentFromReceiver() }
     }
 
     override fun onStop() {
         super.onStop()
         started = false
+        watchHandler.removeCallbacks(rxWatch)
         stopPlayback()
         player.detachViews()
     }
@@ -778,19 +781,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun importRadio() {
-        toast("جارٍ تحويل الرسيفر لوضع الراديو… قد تتغير شاشة التلفاز لحظات")
+    private fun importRadio(silent: Boolean = false) {
+        if (!silent) toast("جارٍ تحويل الرسيفر لوضع الراديو… قد تتغير شاشة التلفاز لحظات")
         thread {
             val dbg = StringBuilder()
             val list = try { ReceiverApi.shared(this).fetchRadio(dbg) } catch (e: Exception) { dbg.append(e.javaClass.simpleName); emptyList() }
             runOnUiThread {
                 if (list.isEmpty()) {
+                    if (silent) return@runOnUiThread
                     copyText(dbg.toString())
                     AlertDialog.Builder(this).setTitle("تعذّر جلب الراديو")
                         .setMessage("تم نسخ التفاصيل، الصقها في المحادثة.\n\n" + dbg.toString().take(400))
                         .setPositiveButton("حسناً", null).show()
                 } else {
-                    val radios = list.mapIndexed { i, c -> Channel(100000 + i + 1, c.name, c.id, c.handle, c.tp, true) }
+                    val seen = HashSet<String>()
+                    val radios = ArrayList<Channel>()
+                    for (c in list) {
+                        val nm = c.name.trim().replace(Regex("\\s+"), " ")
+                        if (!seen.add("n" + nm.lowercase())) continue
+                        radios.add(Channel(100000 + radios.size + 1, nm, c.id, c.handle, c.tp, true))
+                    }
                     store.channels = store.channels.filter { !it.radio } + radios
                     refreshList()
                     toast("تم جلب " + radios.size + " محطة راديو")
@@ -821,6 +831,10 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread { refreshTvInfo(); remotePage.refreshNow() }
             if (!store.imported || !store.satsLoaded) importFromReceiver(true)
+            handler.postDelayed({
+                if (store.channels.none { it.radio }) thread { importRadio(true) }
+            }, 2500)
+            handler.postDelayed({ syncCurrentFromReceiver() }, 4000)
         }
     }
 
@@ -855,6 +869,16 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkReceiverOnStart() {
         thread { if (!Discovery.reachable(store.host, store.webPort)) autoDiscover(true) }
+    }
+
+    /** حراسة العنوان: كل دقيقة نتأكد أن الرسيفر ما زال على نفس الآيبي، وإلا نتبعه. */
+    private val watchHandler = Handler(Looper.getMainLooper())
+    private val rxWatch = object : Runnable {
+        override fun run() {
+            if (!started) return
+            thread { if (!Discovery.reachable(store.host, store.webPort, 900)) recoverHost() }
+            watchHandler.postDelayed(this, 60_000)
+        }
     }
 
     private fun refreshTvInfo() {
@@ -1043,7 +1067,8 @@ class MainActivity : AppCompatActivity() {
             MediaPlayer.Event.EncounteredError, MediaPlayer.Event.EndReached -> {
                 if (!stopped) {
                     spinner.visibility = View.VISIBLE
-                    handler.postDelayed({ current?.let { play(it) } }, 2000)
+                    recoverHost()
+                    handler.postDelayed({ current?.let { play(it) } }, 2500)
                 }
             }
         }
@@ -1361,7 +1386,7 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { settingsDialog?.dismiss(); toast("جارٍ البحث…"); autoDiscover(false) }
         })
         ll.addView(MaterialButton(this).apply {
-            text = "فحص جودة القنوات (٥ ثوانٍ لكل قناة)"
+            text = "فحص جودة القنوات (ثانية لكل قناة)"
             setOnClickListener { settingsDialog?.dismiss(); scanAll() }
         })
         ll.addView(MaterialButton(this).apply {
@@ -1441,14 +1466,22 @@ class MainActivity : AppCompatActivity() {
                             .show()
                     }
                 } else {
-                    store.channels = list.map { Channel(if (store.useIds && it.id >= 0) it.id else it.pos, it.name, it.id, it.handle, it.tp) } + store.channels.filter { it.radio }
+                    val seen = HashSet<String>()
+                    val clean = ArrayList<Channel>()
+                    for (c in list) {
+                        val nm = c.name.trim().replace(Regex("\\s+"), " ")
+                        val k = if (c.id >= 0) "i" + c.id else "n" + nm.lowercase()
+                        if (!seen.add(k)) continue
+                        clean.add(Channel(if (store.useIds && c.id >= 0) c.id else c.pos, nm, c.id, c.handle, c.tp))
+                    }
+                    store.channels = clean + store.channels.filter { it.radio }
                     store.imported = true
                     store.saveSatNames(sats)
                     if (!store.relTagged) { autoTagReligious(); store.relTagged = true }
                     rates.clear()
                     store.saveRates(rates)
                     val last = store.lastIdx
-                    current = allChannels().firstOrNull { it.idx == last } ?: store.channels.first()
+                    current = allChannels().firstOrNull { it.idx == last } ?: store.channels.firstOrNull()
                     refreshList()
                     toast("تم جلب ${list.size} قناة")
                     remotePage.refreshNow()
@@ -1478,7 +1511,7 @@ class MainActivity : AppCompatActivity() {
         val chs = items().filter { it.idx != 0 }
         AlertDialog.Builder(this)
             .setTitle("فحص القنوات")
-            .setMessage("هجرّب كل قناة حوالي ٥ ثوانٍ ويقيس معدل البث وانقطاعه، ويتوقف العرض أثناء الفحص (${chs.size} قناة ≈ ${chs.size * 6 / 60 + 1} دقيقة). القنوات الأعلى من الحد المحدد تتعلّم بتحذير ويزيد لها البفر تلقائياً.")
+            .setMessage("هجرّب كل قناة ثانية واحدة ويقيس معدل البث وانقطاعه، ويتوقف العرض أثناء الفحص (${chs.size} قناة ≈ ${(chs.size + 59) / 60} دقيقة). القنوات الأعلى من الحد المحدد تتعلّم بتحذير ويزيد لها البفر تلقائياً.")
             .setPositiveButton("ابدأ") { _, _ -> runScan(chs) }
             .setNegativeButton("إلغاء", null)
             .show()
@@ -1524,7 +1557,7 @@ class MainActivity : AppCompatActivity() {
             val t0 = System.nanoTime()
             var tStart = 0L; var tLast = 0L; var total = 0L; var maxGap = 0L
             var first = true
-            while (System.nanoTime() - t0 < 5_000_000_000L) {
+            while (System.nanoTime() - t0 < 1_000_000_000L) {
                 val n = ins.read(buf)
                 if (n < 0) break
                 val now = System.nanoTime()
@@ -1534,12 +1567,67 @@ class MainActivity : AppCompatActivity() {
                 total += n
             }
             val secs = (tLast - tStart) / 1e9
-            if (first || secs < 2.0) Rate(-1, 0)
+            if (first || secs < 0.35) Rate(-1, 0)
             else Rate((total * 8 / secs / 1000).toInt(), (maxGap / 1_000_000).toInt())
         } catch (e: Exception) {
             Rate(-1, 0)
         } finally {
             c?.disconnect()
+        }
+    }
+
+    // ───── متابعة الرسيفر: آيبي جديد أو قناة جديدة ─────
+
+    @Volatile private var recovering = false
+
+    /** لو تغيّر آيبي الرسيفر: نبحث عنه من جديد، وكل روابط القنوات تتبع العنوان الجديد تلقائياً. */
+    private fun recoverHost() {
+        if (recovering) return
+        recovering = true
+        thread {
+            try {
+                if (!Discovery.reachable(store.host, store.webPort)) {
+                    val f = Discovery.find(this, store.webPort)
+                    if (f != null && (f.host != store.host || f.port != store.webPort)) {
+                        store.host = f.host
+                        store.webPort = f.port
+                        ReceiverApi.reset()
+                        runOnUiThread {
+                            hdrSub.text = store.host
+                            toast("تغيّر آيبي الرسيفر: " + f.host)
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+            } finally {
+                recovering = false
+            }
+        }
+    }
+
+    /** يقرأ القناة التي يعرضها الرسيفر الآن ويشغّلها عند فتح التطبيق. */
+    private fun syncCurrentFromReceiver() {
+        thread {
+            val cur = try { ReceiverApi.shared(this).currentChannel() } catch (e: Exception) { null }
+            runOnUiThread {
+                if (cur == null) {
+                    if (current == null) current = allChannels().firstOrNull()
+                    if (started && !scanning && !userPaused) current?.let { play(it) }
+                    return@runOnUiThread
+                }
+                val nm = cur.name.trim().replace(Regex("\\s+"), " ")
+                val hit = store.channels.firstOrNull {
+                    !it.radio && ((it.id >= 0 && it.id == cur.id) || it.name.trim().replace(Regex("\\s+"), " ").equals(nm, true))
+                }
+                val pick = hit ?: current ?: allChannels().firstOrNull()
+                if (pick != null) {
+                    current = pick
+                    store.lastIdx = pick.idx
+                    adapter.setCurrent(pick.idx)
+                    refreshHeader()
+                    if (started && !scanning && !userPaused) play(pick)
+                }
+            }
         }
     }
 
@@ -1604,7 +1692,14 @@ class MainActivity : AppCompatActivity() {
                     h.rate.text = mb; h.rate.setTextColor(Color.parseColor("#66BB6A"))
                 }
             }
-            h.row.setBackgroundColor(if (c.idx == cur) Color.argb(51, 255, 152, 0) else Color.TRANSPARENT)
+            val isCur = c.idx == cur
+            val outline = android.graphics.drawable.GradientDrawable().apply {
+                cornerRadius = dp(10).toFloat()
+                setColor(if (isCur) Color.argb(51, 255, 152, 0) else Color.TRANSPARENT)
+                if (isCur) setStroke(dp(2), Color.parseColor("#43A047"))
+                else if (sameTp) setStroke(dp(2), Color.parseColor("#FDD835"))
+            }
+            h.row.background = outline
             val m = if (c.idx == 0) 0 else favMask(c)
             val sb = StringBuilder()
             for (k in catIcons.indices) if (((m shr k) and 1) == 1) sb.append(catIcons[k])
