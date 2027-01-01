@@ -2,10 +2,13 @@ package com.mas.iptvmas
 
 import android.annotation.SuppressLint
 import android.app.PictureInPictureParams
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -24,26 +27,25 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import org.videolan.libvlc.LibVLC
+import org.videolan.libvlc.Media
+import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.util.VLCVideoLayout
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/** المشغل: ملء الشاشة أفقي، بإيماءات الصوت والسطوع، وقائمة قنوات جانبية. */
+/** المشغل: ملء الشاشة أفقي، libVLC (نفس مشغل تطبيق الرسيفر)، إيماءات وقائمة جانبية. */
 class PlayerActivity : AppCompatActivity() {
 
     private val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
     private val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
-    private lateinit var player: ExoPlayer
+    private lateinit var libVLC: LibVLC
+    private lateinit var player: MediaPlayer
+    private lateinit var vlcLayout: VLCVideoLayout
     private lateinit var root: FrameLayout
-    private lateinit var playerView: PlayerView
     private lateinit var touch: View
     private lateinit var topBar: LinearLayout
     private lateinit var bottomBar: LinearLayout
@@ -55,6 +57,7 @@ class PlayerActivity : AppCompatActivity() {
     private lateinit var titleTv: TextView
     private lateinit var subTv: TextView
     private lateinit var playBtn: TextView
+    private lateinit var muteBtn: TextView
     private lateinit var lockChip: TextView
     private lateinit var search: EditText
 
@@ -62,20 +65,30 @@ class PlayerActivity : AppCompatActivity() {
     private var gestureMode = 0
     private var startVol = 0
     private var startBright = 0.5f
-    private var triedTs = false
-    private var resizeMode = 0
+    private var scaleMode = 0
+    private var viewsAttached = false
+    private var errorCount = 0
     private val handler = Handler(Looper.getMainLooper())
     private val hideTask = Runnable { hideBars() }
     private val hudTask = Runnable { hud.visibility = View.GONE }
+
+    private val scaleNames = arrayOf("ملائم", "تكبير", "تمديد", "16:9", "4:3", "أصلي")
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         immersive()
-        player = ExoPlayer.Builder(this).build()
+
+        libVLC = LibVLC(this, ArrayList())
+        player = MediaPlayer(libVLC)
+        player.setEventListener { e ->
+            val t = e.type
+            val buffering = e.buffering
+            runOnUiThread { onPlayerEvent(t, buffering) }
+        }
+
         buildUi()
         setupGestures()
-        attachPlayer()
 
         adapter.items = Playback.list
         if (Playback.list.isEmpty()) {
@@ -83,7 +96,11 @@ class PlayerActivity : AppCompatActivity() {
             finish()
             return
         }
-        play(Playback.index.coerceIn(0, Playback.list.size - 1))
+        val start = Playback.index.coerceIn(0, Playback.list.size - 1)
+        vlcLayout.post {
+            attachViews()
+            play(start)
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -99,12 +116,8 @@ class PlayerActivity : AppCompatActivity() {
     private fun buildUi() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
 
-        playerView = PlayerView(this).apply {
-            useController = false
-            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-            setShutterBackgroundColor(Color.BLACK)
-        }
-        root.addView(playerView, FrameLayout.LayoutParams(MATCH, MATCH))
+        vlcLayout = VLCVideoLayout(this)
+        root.addView(vlcLayout, FrameLayout.LayoutParams(MATCH, MATCH))
 
         touch = View(this)
         root.addView(touch, FrameLayout.LayoutParams(MATCH, MATCH))
@@ -119,7 +132,6 @@ class PlayerActivity : AppCompatActivity() {
         }
         root.addView(hud, FrameLayout.LayoutParams(WRAP, WRAP).apply { gravity = Gravity.CENTER })
 
-        // الشريط العلوي
         topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -135,14 +147,13 @@ class PlayerActivity : AppCompatActivity() {
         subTv = Ui.tv(this, "", 11f, Ui.DIM)
         titles.addView(titleTv)
         titles.addView(subTv)
+        titles.setOnClickListener { showUrlInfo() }
         topBar.addView(titles, LinearLayout.LayoutParams(0, WRAP, 1f))
-
         val close = iconBtn("✕")
         close.setOnClickListener { finish() }
         topBar.addView(close, LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)))
         root.addView(topBar, FrameLayout.LayoutParams(MATCH, WRAP).apply { gravity = Gravity.TOP })
 
-        // الشريط السفلي
         bottomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -151,18 +162,10 @@ class PlayerActivity : AppCompatActivity() {
         }
         playBtn = iconBtn("⏸")
         playBtn.setOnClickListener { togglePlay() }
-        val mute = iconBtn("🔊")
-        mute.setOnClickListener {
-            if (player.volume > 0f) {
-                player.volume = 0f
-                mute.text = "🔇"
-            } else {
-                player.volume = 1f
-                mute.text = "🔊"
-            }
-        }
+        muteBtn = iconBtn("🔊")
+        muteBtn.setOnClickListener { toggleMute() }
         val aspect = iconBtn("⤢")
-        aspect.setOnClickListener { cycleResize() }
+        aspect.setOnClickListener { cycleScale() }
         val prev = iconBtn("⏮")
         prev.setOnClickListener { step(-1) }
         val next = iconBtn("⏭")
@@ -173,7 +176,7 @@ class PlayerActivity : AppCompatActivity() {
         pipBtn.setOnClickListener { pip() }
         val lockBtn = iconBtn("🔒")
         lockBtn.setOnClickListener { setLocked(true) }
-        for (b in listOf(prev, playBtn, next, mute, aspect, listBtn, pipBtn, lockBtn)) {
+        for (b in listOf(prev, playBtn, next, muteBtn, aspect, listBtn, pipBtn, lockBtn)) {
             bottomBar.addView(b, LinearLayout.LayoutParams(0, Ui.dp(this, 46), 1f))
         }
         root.addView(bottomBar, FrameLayout.LayoutParams(MATCH, WRAP).apply { gravity = Gravity.BOTTOM })
@@ -187,7 +190,6 @@ class PlayerActivity : AppCompatActivity() {
             rightMargin = Ui.dp(this@PlayerActivity, 10)
         })
 
-        // اللوحة الجانبية
         panel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_RTL
@@ -244,46 +246,58 @@ class PlayerActivity : AppCompatActivity() {
         isClickable = true
     }
 
-    private fun attachPlayer() {
-        playerView.player = player
-        player.addListener(object : Player.Listener {
-            override fun onPlaybackStateChanged(state: Int) {
-                spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                if (state == Player.STATE_READY) hud.visibility = View.GONE
-                playBtn.text = if (player.isPlaying) "⏸" else "▶"
-            }
+    private fun attachViews() {
+        if (viewsAttached) return
+        try {
+            player.attachViews(vlcLayout, null, false, false)
+            viewsAttached = true
+        } catch (e: Exception) {
+            hud.text = "تعذّر تجهيز شاشة العرض"
+            hud.visibility = View.VISIBLE
+        }
+    }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) {
-                playBtn.text = if (isPlaying) "⏸" else "▶"
-            }
-
-            override fun onPlayerError(error: PlaybackException) {
-                val c = Playback.current()
-                if (c != null && !triedTs && c.url.endsWith(".m3u8", true)) {
-                    triedTs = true
-                    player.setMediaItem(MediaItem.fromUri(c.url.substring(0, c.url.length - 5) + ".ts"))
-                    player.prepare()
-                    player.playWhenReady = true
-                    return
-                }
+    private fun onPlayerEvent(type: Int, buffering: Float) {
+        when (type) {
+            MediaPlayer.Event.Buffering -> spinner.visibility = if (buffering < 100f) View.VISIBLE else View.GONE
+            MediaPlayer.Event.Playing -> {
                 spinner.visibility = View.GONE
-                showHud("تعذّر التشغيل — " + error.errorCodeName)
+                hud.visibility = View.GONE
+                errorCount = 0
+                playBtn.text = "⏸"
             }
-        })
+            MediaPlayer.Event.Paused -> playBtn.text = "▶"
+            MediaPlayer.Event.EncounteredError, MediaPlayer.Event.EndReached -> {
+                spinner.visibility = View.GONE
+                errorCount++
+                hud.text = "تعذّر التشغيل — بحاول تاني"
+                hud.visibility = View.VISIBLE
+                if (errorCount <= 3) handler.postDelayed({ play(Playback.index) }, 2500)
+            }
+        }
     }
 
     private fun play(i: Int) {
         val c = Playback.list.getOrNull(i) ?: return
         Playback.index = i
-        triedTs = false
         titleTv.text = c.name
         subTv.text = if (c.group.isNotBlank()) c.group else Playback.title
         adapter.current = i
         spinner.visibility = View.VISIBLE
         hud.visibility = View.GONE
-        player.setMediaItem(MediaItem.fromUri(c.url))
-        player.prepare()
-        player.playWhenReady = true
+        if (Lan.isPrivate(Uri.parse(c.url).host ?: "")) Lan.bindWifi(this)
+        try {
+            val m = Media(libVLC, Uri.parse(c.url))
+            m.setHWDecoderEnabled(true, false)
+            m.addOption(":network-caching=1500")
+            m.addOption(":live-caching=1500")
+            player.setMedia(m)
+            m.release()
+            player.play()
+        } catch (e: Exception) {
+            hud.text = "تعذّر التشغيل — " + (e.message ?: "")
+            hud.visibility = View.VISIBLE
+        }
         listView.scrollToPosition(i)
         showBars()
     }
@@ -295,11 +309,9 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun openFromPanel(pos: Int) {
-        val items = adapter.items
-        val c = items.getOrNull(pos) ?: return
+        val c = adapter.items.getOrNull(pos) ?: return
         val idx = Playback.list.indexOfFirst { it.url == c.url && it.name == c.name }
         if (idx >= 0) play(idx)
-        if (panel.visibility == View.VISIBLE && resources.configuration.screenWidthDp < 600) panel.visibility = View.GONE
     }
 
     private fun filterPanel(q: String) {
@@ -310,20 +322,37 @@ class PlayerActivity : AppCompatActivity() {
     }
 
     private fun togglePlay() {
-        if (player.isPlaying) player.pause() else player.play()
-        playBtn.text = if (player.isPlaying) "⏸" else "▶"
+        if (player.isPlaying) {
+            player.pause()
+            playBtn.text = "▶"
+        } else {
+            player.play()
+            playBtn.text = "⏸"
+        }
         showBars()
     }
 
-    private fun cycleResize() {
-        resizeMode = (resizeMode + 1) % 4
-        playerView.resizeMode = when (resizeMode) {
-            1 -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-            2 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-            3 -> AspectRatioFrameLayout.RESIZE_MODE_FIXED_WIDTH
-            else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    private fun toggleMute() {
+        val muted = player.volume <= 0
+        player.setVolume(if (muted) 100 else 0)
+        muteBtn.text = if (muted) "🔊" else "🔇"
+        showHud(if (muted) "الصوت رجع" else "كتم")
+    }
+
+    private fun cycleScale() {
+        scaleMode = (scaleMode + 1) % scaleNames.size
+        try {
+            player.videoScale = when (scaleMode) {
+                1 -> MediaPlayer.ScaleType.SURFACE_FIT_SCREEN
+                2 -> MediaPlayer.ScaleType.SURFACE_FILL
+                3 -> MediaPlayer.ScaleType.SURFACE_16_9
+                4 -> MediaPlayer.ScaleType.SURFACE_4_3
+                5 -> MediaPlayer.ScaleType.SURFACE_ORIGINAL
+                else -> MediaPlayer.ScaleType.SURFACE_BEST_FIT
+            }
+        } catch (e: Exception) {
         }
-        showHud(listOf("ملء الشاشة: ملائم", "ملء الشاشة: تكبير", "ملء الشاشة: تمديد", "ملء الشاشة: عرض ثابت")[resizeMode])
+        showHud("الشاشة: " + scaleNames[scaleMode])
     }
 
     private fun togglePanel() {
@@ -367,6 +396,19 @@ class PlayerActivity : AppCompatActivity() {
         hud.visibility = View.VISIBLE
         handler.removeCallbacks(hudTask)
         handler.postDelayed(hudTask, 1100)
+    }
+
+    private fun showUrlInfo() {
+        val c = Playback.current() ?: return
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(c.name)
+            .setMessage(c.url)
+            .setPositiveButton("نسخ الرابط") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("url", c.url))
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
     }
 
     private fun brightness(): Float {
@@ -456,15 +498,17 @@ class PlayerActivity : AppCompatActivity() {
         }
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (!isInPictureInPictureMode) player.pause()
-    }
-
     override fun onDestroy() {
         super.onDestroy()
         handler.removeCallbacksAndMessages(null)
-        player.release()
+        try {
+            player.stop()
+            player.detachViews()
+            player.release()
+            libVLC.release()
+        } catch (e: Exception) {
+        }
+        Lan.unbind(this)
     }
 
     private fun toast(t: String) {

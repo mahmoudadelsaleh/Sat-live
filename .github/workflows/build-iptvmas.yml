@@ -28,6 +28,20 @@ jobs:
         with:
           gradle-version: "8.9"
 
+      - name: اختبار سلسلة الرسيفر والملف
+        working-directory: iptvmas
+        run: gradle testDebugUnitTest --no-daemon --stacktrace
+
+      - name: رفع نتائج الاختبار
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-iptvmas
+          path: |
+            iptvmas/app/build/reports/tests
+            iptvmas/app/build/test-results
+          if-no-files-found: ignore
+
       - name: بناء IPTVmas
         working-directory: iptvmas
         run: gradle assembleDebug --no-daemon --stacktrace

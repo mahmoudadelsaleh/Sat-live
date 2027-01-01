@@ -53,10 +53,28 @@ class Prefs(ctx: Context) {
             sp.edit().putString("rx_host", v).apply()
         }
 
-    var receiverPort: Int
-        get() = sp.getInt("rx_port", 9890)
+    var receiverWebPort: Int
+        get() = sp.getInt("rx_wport", 9890)
         set(v) {
-            sp.edit().putInt("rx_port", v).apply()
+            sp.edit().putInt("rx_wport", v).apply()
+        }
+
+    var receiverStreamPort: Int
+        get() = sp.getInt("rx_sport", 9891)
+        set(v) {
+            sp.edit().putInt("rx_sport", v).apply()
+        }
+
+    var receiverUser: String
+        get() = sp.getString("rx_user", "root") ?: "root"
+        set(v) {
+            sp.edit().putString("rx_user", v).apply()
+        }
+
+    var receiverPass: String
+        get() = sp.getString("rx_pass", "root") ?: "root"
+        set(v) {
+            sp.edit().putString("rx_pass", v).apply()
         }
 
     fun activeSource(): Source? {

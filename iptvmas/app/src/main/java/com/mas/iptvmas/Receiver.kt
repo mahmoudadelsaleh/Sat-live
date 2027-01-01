@@ -1,8 +1,8 @@
 package com.mas.iptvmas
 
+import android.content.Context
 import org.json.JSONObject
 import org.json.JSONTokener
-import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 
@@ -10,12 +10,21 @@ import java.net.URLEncoder
 data class RxChannel(val pos: Int, val id: Int, val name: String, val handle: Int, val tp: Int, val sat: Int)
 
 /**
- * عميل واجهة الرسيفر (Availink) على بورت الويب:
+ * عميل واجهة الرسيفر (Availink):
+ *  /api/login (UserName, Password) ← كوكي جلسة
  *  /json/channel/current · /json/channel/listrange · /api/channel/servicenum ·
  *  /json/channel/list/num · /api/channel/switchtype
- * واجهة JSON بترد من غير تسجيل دخول.
+ * واجهة JSON على بورت الصفحة، والبث على بورت البث (افتراضي 9891).
  */
-class ReceiverClient(val host: String, val port: Int) {
+class ReceiverClient(
+    val host: String,
+    var webPort: Int,
+    var user: String = "root",
+    var pass: String = "root",
+    private val ctx: Context? = null
+) {
+    private var cookie: String? = null
+    val log = StringBuilder()
 
     private fun enc(m: Map<String, String>): String {
         val parts = ArrayList<String>()
@@ -23,23 +32,27 @@ class ReceiverClient(val host: String, val port: Int) {
         return parts.joinToString("&")
     }
 
-    private fun req(method: String, path: String, params: Map<String, String> = emptyMap(), timeout: Int = 8000): Pair<Int, String> {
-        var c: HttpURLConnection? = null
+    private fun once(method: String, path: String, params: Map<String, String>, timeout: Int): Pair<Int, String> {
+        var c: java.net.HttpURLConnection? = null
         return try {
             val q = if (method == "GET" && params.isNotEmpty()) "?" + enc(params) else ""
-            val cn = URL("http://" + host + ":" + port + path + q).openConnection() as HttpURLConnection
+            val u = URL("http://" + host + ":" + webPort + path + q)
+            val cn = Lan.open(u, ctx, host)
             c = cn
             cn.requestMethod = method
             cn.connectTimeout = 3000
             cn.readTimeout = timeout
             cn.instanceFollowRedirects = false
             cn.setRequestProperty("User-Agent", "IPTVmas")
+            cookie?.let { cn.setRequestProperty("Cookie", it) }
             if (method == "POST") {
                 cn.doOutput = true
                 cn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
                 cn.outputStream.use { it.write(enc(params).toByteArray(Charsets.UTF_8)) }
             }
             val code = cn.responseCode
+            val sc = cn.getHeaderField("Set-Cookie")
+            if (!sc.isNullOrBlank()) cookie = sc.substringBefore(';')
             val st = if (code < 400) cn.inputStream else cn.errorStream
             val body = MixedDecoder.decode(st?.use { it.readBytes() } ?: ByteArray(0))
             code to body
@@ -53,15 +66,45 @@ class ReceiverClient(val host: String, val port: Int) {
         }
     }
 
+    fun login(): Boolean {
+        val r = once("POST", "/api/login", mapOf("UserName" to user, "Password" to pass), 6000)
+        log.append("login -> ").append(r.first).append(' ').append(r.second.take(60)).append('\n')
+        return r.first in 200..399 && !r.second.trimStart().startsWith("<")
+    }
+
+    private fun looksLocked(code: Int, body: String): Boolean =
+        code == 401 || code == 403 || code == 302 || body.trimStart().startsWith("<")
+
+    /** طلب مع تسجيل دخول تلقائي وإعادة محاولة مرة واحدة. */
+    fun call(method: String, path: String, params: Map<String, String> = emptyMap(), timeout: Int = 8000): Pair<Int, String> {
+        var r = once(method, path, params, timeout)
+        if (looksLocked(r.first, r.second)) {
+            if (login()) r = once(method, path, params, timeout)
+        }
+        return r
+    }
+
     fun probe(): Boolean {
-        val a = req("GET", "/json/channel/current", timeout = 4000)
+        val a = call("GET", "/json/channel/current", timeout = 5000)
         if (a.first in 200..299 && a.second.contains("channel")) return true
-        val b = req("GET", "/device_desc.xml", timeout = 3000)
+        val b = call("GET", "/device_desc.xml", timeout = 3000)
         return b.first in 200..299 && (b.second.contains("Availink", true) || b.second.contains("WebServer", true))
     }
 
+    /** أول بورت من القائمة بيرد بواجهة JSON. */
+    fun findWebPort(ports: List<Int>): Int {
+        for (p in ports.distinct()) {
+            webPort = p
+            cookie = null
+            val r = call("GET", "/json/channel/current", timeout = 4000)
+            log.append("web port ").append(p).append(" -> ").append(r.first).append('\n')
+            if (r.first in 200..299 && (r.second.contains("channel") || r.second.trimStart().startsWith("{"))) return p
+        }
+        return webPort
+    }
+
     fun currentService(): Int = try {
-        val o = JSONObject(req("GET", "/json/channel/current", timeout = 5000).second)
+        val o = JSONObject(call("GET", "/json/channel/current", timeout = 5000).second)
         o.optJSONObject("channel_current")?.optInt("service", 1) ?: 1
     } catch (e: Exception) {
         1
@@ -70,7 +113,7 @@ class ReceiverClient(val host: String, val port: Int) {
     /** 1 = تلفاز، 2 = راديو. */
     fun switchType(t: Int): Boolean {
         for (m in listOf("POST", "GET")) {
-            val r = req(m, "/api/channel/switchtype", mapOf("servicetype" to t.toString()))
+            val r = call(m, "/api/channel/switchtype", mapOf("servicetype" to t.toString()))
             if (r.first in 200..299) {
                 for (k in 0 until 6) {
                     try {
@@ -86,7 +129,7 @@ class ReceiverClient(val host: String, val port: Int) {
 
     private fun num(path: String): Int {
         for (m in listOf("POST", "GET")) {
-            val r = req(m, path)
+            val r = call(m, path)
             if (r.first !in 200..299) continue
             val n = try {
                 JSONObject(r.second).optInt("num", -1)
@@ -120,8 +163,8 @@ class ReceiverClient(val host: String, val port: Int) {
             var got: List<RxChannel> = emptyList()
             var raw = ""
             for (m in listOf("GET", "POST")) {
-                val r = req(m, "/json/channel/listrange", mapOf("start" to start.toString(), "end" to (start + page - 1).toString()), 15000)
-                raw = m + " start=" + start + " end=" + (start + page - 1) + " -> " + r.first + " " + r.second.take(200)
+                val r = call(m, "/json/channel/listrange", mapOf("start" to start.toString(), "end" to (start + page - 1).toString()), 15000)
+                raw = m + " start=" + start + " end=" + (start + page - 1) + " -> " + r.first + " " + r.second.take(160)
                 got = parse(r.second)
                 if (got.isNotEmpty()) {
                     groupNames(r.second, names)
@@ -159,7 +202,51 @@ class ReceiverClient(val host: String, val port: Int) {
             } catch (e: Exception) {
             }
         }
+        log.append("fetched=").append(all.size).append(" sats=").append(names.size).append('\n')
         return all to names
+    }
+
+    /** أول بورت بيرد ببث على /live/1. */
+    fun findStreamPort(ports: List<Int>): Int {
+        for (p in ports.distinct()) {
+            if (streamOk(p)) return p
+        }
+        return ports.firstOrNull() ?: 9891
+    }
+
+    private fun streamOk(port: Int): Boolean {
+        var c: java.net.HttpURLConnection? = null
+        return try {
+            val u = URL("http://" + host + ":" + port + "/live/1")
+            val cn = Lan.open(u, ctx, host)
+            c = cn
+            cn.connectTimeout = 2000
+            cn.readTimeout = 3000
+            cn.instanceFollowRedirects = false
+            cn.setRequestProperty("User-Agent", "IPTVmas")
+            val code = cn.responseCode
+            if (code !in 200..399) {
+                log.append("stream ").append(port).append(" -> ").append(code).append('\n')
+                return false
+            }
+            val buf = ByteArray(8)
+            val n = try {
+                cn.inputStream.read(buf)
+            } catch (e: Exception) {
+                -1
+            }
+            val isHtml = n > 0 && buf[0] == '<'.code.toByte()
+            log.append("stream ").append(port).append(" -> ").append(code).append(" bytes=").append(n).append(if (isHtml) " html" else " data").append('\n')
+            !isHtml
+        } catch (e: Exception) {
+            log.append("stream ").append(port).append(" -> ").append(e.javaClass.simpleName).append('\n')
+            false
+        } finally {
+            try {
+                c?.disconnect()
+            } catch (e: Exception) {
+            }
+        }
     }
 
     fun parse(json: String): List<RxChannel> {
