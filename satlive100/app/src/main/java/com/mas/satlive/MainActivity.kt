@@ -716,7 +716,7 @@ class MainActivity : AppCompatActivity() {
         root.addView(list, LinearLayout.LayoutParams(MATCH, 0, 1f))
         remotePage = RemoteView(this, object : RemoteView.Host {
             override fun requestLogo(name: String) { logoTarget = name; pickLogo.launch(arrayOf("image/*")) }
-            override fun remoteVisible(): Boolean = started
+            override fun remoteVisible(): Boolean = started && currentPage == 0
             override fun onCurrent(cur: CurChannel?) { updateHeader(cur) }
             override fun streaming(): Boolean = viewerOpened && !stopped
             override fun onMiniTap() { togglePlay() }
@@ -817,9 +817,15 @@ class MainActivity : AppCompatActivity() {
         useVideoSurface(if (fullscreen) 0 else 1)
         bindLan()
         ensureStreamPort()
-        if (!scanning) current?.let { play(it) }
         refreshTvInfo()
-        if (!startupDone) { startupDone = true; startupFlow() } else { checkReceiverOnStart(); syncCurrentFromReceiver() }
+        if (!startupDone) {
+            startupDone = true
+            startupFlow()
+        } else {
+            checkReceiverOnStart()
+            syncCurrentFromReceiver()
+            if (!scanning) current?.let { play(it) }
+        }
     }
 
     override fun onStop() {
@@ -1015,6 +1021,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun importRadio(silent: Boolean = false) {
         if (!silent) toast("جارٍ تحويل الرسيفر لوضع الراديو… قد تتغير شاشة التلفاز لحظات")
+        val resume = started && !stopped
+        if (resume) stopPlayback()
         thread {
             val dbg = StringBuilder()
             val list = try { ReceiverApi.shared(this).fetchRadio(dbg) } catch (e: Exception) { dbg.append(e.javaClass.simpleName); emptyList() }
@@ -1036,6 +1044,7 @@ class MainActivity : AppCompatActivity() {
                     store.channels = store.channels.filter { !it.radio } + radios
                     refreshList()
                     toast("تم جلب " + radios.size + " محطة راديو")
+                    if (resume) current?.let { play(it) }
                 }
             }
         }
@@ -1063,10 +1072,9 @@ class MainActivity : AppCompatActivity() {
             }
             runOnUiThread { refreshTvInfo(); remotePage.refreshNow() }
             if (!store.imported || !store.satsLoaded) importFromReceiver(true)
-            handler.postDelayed({
-                if (store.channels.none { it.radio }) thread { importRadio(true) }
-            }, 2500)
-            handler.postDelayed({ syncCurrentFromReceiver() }, 4000)
+            Thread.sleep(1200)
+            if (store.channels.none { it.radio }) importRadio(true)
+            runOnUiThread { syncCurrentFromReceiver() }
         }
     }
 
@@ -1270,7 +1278,7 @@ class MainActivity : AppCompatActivity() {
         override fun run() {
             if (!started) return
             thread { if (!Discovery.reachable(store.host, store.webPort, 900)) recoverHost() }
-            watchHandler.postDelayed(this, 60_000)
+            watchHandler.postDelayed(this, 120_000)
         }
     }
 
@@ -1388,7 +1396,7 @@ class MainActivity : AppCompatActivity() {
                 toast("هذه القناة على تردد مختلف عن قناة التلفاز، قد تتأثر أو لا تعمل")
             }
         }
-        startStream(ch, true)
+        startStream(ch, userPick)
     }
 
     private var playingUrl = ""
@@ -2040,8 +2048,13 @@ class MainActivity : AppCompatActivity() {
     private var errorCount = 0
 
     /** لو تغيّر آيبي الرسيفر: نبحث عنه من جديد، وكل روابط القنوات تتبع العنوان الجديد تلقائياً. */
+    private var lastRecoverAt = 0L
+
     private fun recoverHost() {
         if (recovering) return
+        val now = System.currentTimeMillis()
+        if (now - lastRecoverAt < 120_000L) return
+        lastRecoverAt = now
         recovering = true
         thread {
             try {
