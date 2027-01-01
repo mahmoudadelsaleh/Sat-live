@@ -815,6 +815,7 @@ class MainActivity : AppCompatActivity() {
         watchHandler.postDelayed(rxWatch, 60_000)
         videoTarget = -1
         useVideoSurface(if (fullscreen) 0 else 1)
+        ensureStreamPort()
         if (!scanning) current?.let { play(it) }
         refreshTvInfo()
         if (!startupDone) { startupDone = true; startupFlow() } else { checkReceiverOnStart(); syncCurrentFromReceiver() }
@@ -1166,6 +1167,47 @@ class MainActivity : AppCompatActivity() {
 
     private fun checkReceiverOnStart() {
         thread { if (!Discovery.reachable(store.host, store.webPort)) autoDiscover(true) }
+    }
+
+    /**
+     * بورت البث: بعض الرسيفرات لا تفتح 9891 أصلاً وتخدم /live على بورت الصفحة نفسه.
+     * نجرّب البورت المضبوط أولاً، ولو مش شغال نجرب بورت الصفحة ثم 80 — مرة واحدة في الجلسة.
+     */
+    @Volatile private var streamPortOk = false
+
+    private fun ensureStreamPort() {
+        if (streamPortOk) return
+        thread {
+            if (Discovery.reachable(store.host, store.streamPort, 900)) { streamPortOk = true; return@thread }
+            for (p in listOf(store.webPort, 80)) {
+                if (p == store.streamPort) continue
+                if (streamProbe(store.host, p)) {
+                    store.streamPort = p
+                    streamPortOk = true
+                    runOnUiThread {
+                        toast("بث الرسيفر يعمل على البورت $p")
+                        if (started && !stopped) current?.let { startStream(it) }
+                    }
+                    return@thread
+                }
+            }
+        }
+    }
+
+    private fun streamProbe(host: String, port: Int): Boolean {
+        var c: HttpURLConnection? = null
+        return try {
+            val cn = URL("http://$host:$port/live/1").openConnection() as HttpURLConnection
+            c = cn
+            cn.connectTimeout = 1500
+            cn.readTimeout = 1500
+            cn.instanceFollowRedirects = false
+            cn.responseCode in 200..399
+        } catch (e: Exception) {
+            false
+        } finally {
+            try { c?.disconnect() } catch (e: Exception) { }
+        }
     }
 
     /** حراسة العنوان: كل دقيقة نتأكد أن الرسيفر ما زال على نفس الآيبي، وإلا نتبعه. */
@@ -1945,6 +1987,7 @@ class MainActivity : AppCompatActivity() {
                     if (f != null && (f.host != store.host || f.port != store.webPort)) {
                         store.host = f.host
                         store.webPort = f.port
+                        streamPortOk = false
                         ReceiverApi.reset()
                         runOnUiThread {
                             hdrSub.text = store.host

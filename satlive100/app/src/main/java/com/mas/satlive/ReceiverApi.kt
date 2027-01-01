@@ -193,6 +193,23 @@ class ReceiverApi(private val store: Store) {
         return r
     }
 
+    /**
+     * أعداد القنوات كما يعطيها الرسيفر: (عدد الخدمات من servicenum، عدد عناصر قائمة القنوات من list/num).
+     * الرقمان مختلفان (مثال حقيقي: 282 خدمة مقابل 782 عنصراً)، فنتابع القراءة لحد الأكبر مش الأصغر.
+     */
+    fun counts(): Pair<Int, Int> {
+        fun num(path: String): Int {
+            for (m in listOf("POST", "GET")) {
+                val r = call(m, path)
+                if (r.code !in 200..299) continue
+                val n = try { org.json.JSONObject(r.body).optInt("num", -1) } catch (e: Exception) { -1 }
+                if (n >= 0) return n
+            }
+            return -1
+        }
+        return Pair(num("/api/channel/servicenum"), num("/json/channel/list/num"))
+    }
+
     /** قراءة قائمة القنوات على دفعات (الرسيفر يرفض الطلب الكامل: too much channel num). */
     fun fetchChannels(onProgress: (Int) -> Unit, debug: StringBuilder, satOut: MutableMap<Int, String>? = null): List<ApiChannel> {
         val all = ArrayList<ApiChannel>()
@@ -201,7 +218,10 @@ class ReceiverApi(private val store: Store) {
         var start = 0
         var page = 50
         var guard = 0
-        while (start < 6000 && guard++ < 400) {
+        val (svcCount, listCount) = try { counts() } catch (e: Exception) { Pair(-1, -1) }
+        debug.append("servicenum=").append(svcCount).append(" listnum=").append(listCount).append('\n')
+        val target = maxOf(svcCount, listCount, 0)
+        while (start < 9000 && guard++ < 500) {
             var got: List<ApiChannel> = emptyList()
             var raw = ""
             for (method in listOf("GET", "POST")) {
@@ -231,9 +251,11 @@ class ReceiverApi(private val store: Store) {
                 if (seen.add(key)) { all.add(c.copy(pos = all.size + 1)); added++ }
             }
             onProgress(all.size)
-            if (added == 0 || got.size < page) break
-            start += page
-            Thread.sleep(200)
+            if (added == 0) break
+            // لو الرسيفر رجّع صفحة أصغر من المطلوب لكن لسه فيه قنوات، نكمل من بعد آخر قناة
+            start += if (got.size < page) got.size else page
+            if (target > 0 && all.size >= target) break
+            Thread.sleep(150)
         }
         if (satOut != null) {
             val tpSat = HashMap<Int, Int>()
