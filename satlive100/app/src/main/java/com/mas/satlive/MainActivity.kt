@@ -1438,7 +1438,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (userPick) userPaused = false
-        if (userPick && ch.idx != 0) {
+        if (userPick && ch.idx != 0 && ch.link.isEmpty()) {
             if (ch.radio) {
                 if (!store.syncReceiver) { toast("محطات الراديو تحتاج وضع «مع التلفاز»"); return }
                 val token = ++switchToken
