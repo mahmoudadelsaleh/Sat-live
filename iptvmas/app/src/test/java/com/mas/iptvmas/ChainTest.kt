@@ -108,14 +108,14 @@ class ChainTest {
         // 2) قنوات التلفزيون
         val log = StringBuilder()
         val tvRes = rx.fetchList({ }, log)
-        assertEquals("قنوات التلفزيون", 5, tvRes.first.size)
+        assertEquals("قنوات التلفزيون\n" + log.toString(), 5, tvRes.first.size)
         assertEquals("القناة الأولى", tvRes.first[0].name)
         assertEquals(2, tvRes.second.size)
 
         // 3) الراديو
         assertTrue(rx.switchType(2))
         val radioRes = rx.fetchList({ }, log)
-        assertEquals("محطات الراديو", 4, radioRes.first.size)
+        assertEquals("محطات الراديو\n" + log.toString(), 4, radioRes.first.size)
         assertTrue(rx.switchType(1))
 
         val names = HashMap<Int, String>()
