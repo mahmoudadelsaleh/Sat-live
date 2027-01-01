@@ -324,6 +324,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var panelAdapter: ChannelAdapter
     private lateinit var panelList: RecyclerView
     private var panelMode = -1
+    private var expiredMode = false
     private lateinit var icoPlay: TextView
     private lateinit var icoBuf: TextView
     private lateinit var icoLock: TextView
@@ -752,11 +753,9 @@ class MainActivity : AppCompatActivity() {
         super.onStart()
         val lic = License.check(this)
         licState = lic
-        if (!lic.active) {
-            startActivity(Intent(this, ActivationActivity::class.java))
-            return
-        }
-        if (lic.kind == "trial") toast("تجربة مجانية: " + License.remaining(lic))
+        expiredMode = !lic.active
+        if (!lic.active) toast("الاشتراك انتهى — التفعيل من تاب الاشتراك، والقناة الحالية شغالة")
+        else if (lic.kind == "trial") toast("تجربة مجانية: " + License.remaining(lic))
         started = true
         viewerOpened = true
         watchHandler.removeCallbacks(rxWatch)
@@ -801,7 +800,7 @@ class MainActivity : AppCompatActivity() {
         if (catFilter == -1 || c.idx == 0) return true
         if (catFilter == 8) return c.radio
         val m = favMask(c)
-        return if (catFilter == 9) m != 0 else (((m shr catFilter) and 1) == 1)
+        return if (catFilter == 9) ((m shr 6) and 1) == 1 else (((m shr catFilter) and 1) == 1)
     }
 
     private fun updateChips() {
@@ -813,6 +812,18 @@ class MainActivity : AppCompatActivity() {
             else
                 UiKit.grad(this, Color.parseColor("#3A3D5C"), Color.parseColor("#262840"), Color.parseColor("#55587A"), false, 20)
         }
+    }
+
+    private fun isFav(c: Channel): Boolean = ((favMask(c) shr 6) and 1) == 1
+
+    private fun toggleFav(c: Channel) {
+        val k = favKey(c)
+        val m = favs[k] ?: 0
+        val now = m xor (1 shl 6)
+        if (now == 0) favs.remove(k) else favs[k] = now
+        store.saveFavs(favs)
+        refreshList()
+        toast(if (((now shr 6) and 1) == 1) "أُضيفت للمفضلة ★" else "أُزيلت من المفضلة")
     }
 
     private fun editCats(c: Channel) {
@@ -978,6 +989,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun onPageChanged(pos: Int) {
+        if (pos == 1 && expiredMode) {
+            toast("الاشتراك انتهى — فعّل لمتابعة المشاهدة")
+            startActivity(Intent(this, ActivationActivity::class.java))
+            pager.currentItem = 0
+            return
+        }
         if (pos == 1 && licState?.viewing == false) {
             toast("خطتك الحالية بدون المشاهدة. للترقية راسل المطوّر عبر واتساب 💬")
             pager.currentItem = 0
@@ -1096,6 +1113,11 @@ class MainActivity : AppCompatActivity() {
     private var radioMode = false
 
     private fun play(ch: Channel, userPick: Boolean = false) {
+        if (userPick && expiredMode) {
+            toast("الاشتراك انتهى — فعّل لتغيير القناة")
+            startActivity(Intent(this, ActivationActivity::class.java))
+            return
+        }
         if (userPick) userPaused = false
         if (userPick && ch.idx != 0) {
             if (ch.radio) {
@@ -1892,10 +1914,21 @@ class MainActivity : AppCompatActivity() {
             h.row.background = outline
             val m = if (c.idx == 0) 0 else favMask(c)
             val sb = StringBuilder()
+            if (((m shr 6) and 1) == 1) sb.append("★")
             for (k in catIcons.indices) if (((m shr k) and 1) == 1) sb.append(catIcons[k])
             h.tags.text = sb.toString()
             h.row.setOnClickListener { play(c, true) }
-            h.row.setOnLongClickListener { if (c.idx != 0) editCats(c); true }
+            h.row.setOnLongClickListener {
+                if (c.idx == 0) return@setOnLongClickListener true
+                AlertDialog.Builder(this@MainActivity)
+                    .setTitle(c.name.trim())
+                    .setItems(arrayOf(
+                        if (isFav(c)) "★ إزالة من المفضلة" else "★ أضف إلى المفضلة",
+                        "🏷 تعديل التصنيفات"
+                    )) { _, w -> if (w == 0) toggleFav(c) else editCats(c) }
+                    .show()
+                true
+            }
         }
     }
 }

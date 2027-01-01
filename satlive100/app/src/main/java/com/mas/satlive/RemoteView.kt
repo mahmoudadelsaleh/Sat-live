@@ -536,7 +536,15 @@ class RemoteView(private val act: AppCompatActivity, private val host: Host) : F
         tvStatus.text = t
     }
 
+    /** بعد انتهاء الاشتراك: الصوت وتغيير القناة وTV/RADIO بس، وأي زر تاني «غير مشترك». */
+    private val freeKeys = setOf("volumn_up", "volumn_down", "channel_up", "channel_down", "tv_radio")
+
     private fun send(name: String) {
+        if (!License.check(act).active && name !in freeKeys) {
+            status("غير مشترك", RED)
+            android.widget.Toast.makeText(act, "غير مشترك", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
         status("● $name", ORANGE)
         exec.execute {
             val r = api.key(name)

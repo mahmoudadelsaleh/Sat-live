@@ -60,7 +60,7 @@ object License {
     const val WA_NUMBER = "201552402912"
     private const val EPOCH_MS = 1735689600000L   // 2025-01-01 UTC
     private const val DAY = 86_400_000L
-    private const val TRIAL_MS = 2 * DAY
+    private const val TRIAL_MS = 7 * DAY
 
     class State(
         val active: Boolean,
@@ -72,7 +72,14 @@ object License {
 
     private class Parsed(val plan: Int, val viewing: Boolean, val issued: Int, val days: Int)
 
-    private val planNames = mapOf(1 to "تجربة يومين", 2 to "٣ شهور", 3 to "٦ شهور", 4 to "سنة", 5 to "دائم")
+    private val planNames = mapOf(
+        1 to "تجربة أسبوع",
+        2 to "٣ شهور",
+        3 to "٦ شهور",
+        4 to "سنة",
+        5 to "دائم",
+        6 to "تمديد أسبوع"
+    )
 
     private fun prefs(ctx: Context): SharedPreferences = ctx.getSharedPreferences("lic", Context.MODE_PRIVATE)
 
@@ -171,7 +178,7 @@ object License {
             }
         }
         val end = trialStart(ctx, now) + TRIAL_MS
-        return if (now < end) State(true, "trial", true, end, "تجربة مجانية") else State(false, "expired", false, end, "انتهت التجربة المجانية")
+        return if (now < end) State(true, "trial", true, end, "تجربة أسبوع مجاناً") else State(false, "expired", false, end, "انتهت التجربة المجانية")
     }
 
     /** يحفظ الكود إن كان صالحاً. يرجع null عند النجاح أو رسالة الخطأ. */
