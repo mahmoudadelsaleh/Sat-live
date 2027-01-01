@@ -1,0 +1,154 @@
+package com.mas.iptvmas
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+
+class Prefs(ctx: Context) {
+    private val app = ctx.applicationContext
+    private val sp = app.getSharedPreferences("iptvmas", Context.MODE_PRIVATE)
+
+    var sources: List<Source>
+        get() = try {
+            val a = JSONArray(sp.getString("sources", "[]") ?: "[]")
+            val out = ArrayList<Source>()
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                out.add(
+                    Source(
+                        o.optString("id"), o.optString("type"), o.optString("name"),
+                        o.optString("host"), o.optString("port"), o.optString("user"),
+                        o.optString("pass"), o.optString("url")
+                    )
+                )
+            }
+            out
+        } catch (e: Exception) {
+            emptyList()
+        }
+        set(v) {
+            val a = JSONArray()
+            for (s in v) {
+                a.put(
+                    JSONObject().apply {
+                        put("id", s.id); put("type", s.type); put("name", s.name)
+                        put("host", s.host); put("port", s.port); put("user", s.user)
+                        put("pass", s.pass); put("url", s.url)
+                    }
+                )
+            }
+            sp.edit().putString("sources", a.toString()).apply()
+        }
+
+    var activeSourceId: String
+        get() = sp.getString("active", "") ?: ""
+        set(v) {
+            sp.edit().putString("active", v).apply()
+        }
+
+    var receiverHost: String
+        get() = sp.getString("rx_host", "") ?: ""
+        set(v) {
+            sp.edit().putString("rx_host", v).apply()
+        }
+
+    var receiverPort: Int
+        get() = sp.getInt("rx_port", 9890)
+        set(v) {
+            sp.edit().putInt("rx_port", v).apply()
+        }
+
+    fun activeSource(): Source? {
+        val all = sources
+        return all.firstOrNull { it.id == activeSourceId } ?: all.firstOrNull()
+    }
+
+    fun addSource(s: Source) {
+        sources = sources.filter { it.id != s.id } + s
+        activeSourceId = s.id
+    }
+
+    fun removeSource(id: String) {
+        sources = sources.filter { it.id != id }
+        try {
+            channelCache(id).delete()
+        } catch (e: Exception) {
+        }
+        if (activeSourceId == id) activeSourceId = sources.firstOrNull()?.id ?: ""
+    }
+
+    private fun channelCache(id: String): File = File(app.filesDir, "channels_$id.json")
+
+    fun saveChannels(id: String, list: List<Channel>) {
+        try {
+            val a = JSONArray()
+            for (c in list) {
+                a.put(
+                    JSONArray().apply {
+                        put(c.name); put(c.url); put(c.group); put(c.num); put(c.logo)
+                    }
+                )
+            }
+            channelCache(id).writeText(a.toString())
+        } catch (e: Exception) {
+        }
+    }
+
+    fun loadChannels(id: String): List<Channel> = try {
+        val f = channelCache(id)
+        if (!f.exists()) emptyList() else {
+            val a = JSONArray(f.readText())
+            val out = ArrayList<Channel>()
+            for (i in 0 until a.length()) {
+                val r = a.optJSONArray(i) ?: continue
+                out.add(Channel(r.optString(0), r.optString(1), r.optString(2), r.optInt(3), r.optString(4)))
+            }
+            out
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    fun exportsDir(): File = File(app.filesDir, "exports").apply { if (!exists()) mkdirs() }
+
+    var exports: List<Export>
+        get() = try {
+            val a = JSONArray(sp.getString("exports", "[]") ?: "[]")
+            val out = ArrayList<Export>()
+            for (i in 0 until a.length()) {
+                val o = a.optJSONObject(i) ?: continue
+                val p = o.optString("path")
+                if (p.isNotBlank() && File(p).exists()) {
+                    out.add(Export(o.optString("name"), p, o.optString("host"), o.optInt("port"), o.optInt("count"), o.optLong("at")))
+                }
+            }
+            out.sortedByDescending { it.at }
+        } catch (e: Exception) {
+            emptyList()
+        }
+        set(v) {
+            val a = JSONArray()
+            for (e in v) {
+                a.put(
+                    JSONObject().apply {
+                        put("name", e.name); put("path", e.path); put("host", e.host)
+                        put("port", e.port); put("count", e.count); put("at", e.at)
+                    }
+                )
+            }
+            sp.edit().putString("exports", a.toString()).apply()
+        }
+
+    fun addExport(e: Export) {
+        exports = exports.filter { it.path != e.path } + e
+    }
+
+    fun removeExport(path: String) {
+        exports = exports.filter { it.path != path }
+        try {
+            File(path).delete()
+        } catch (e: Exception) {
+        }
+    }
+}

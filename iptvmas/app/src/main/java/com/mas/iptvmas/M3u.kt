@@ -1,0 +1,66 @@
+package com.mas.iptvmas
+
+/** قراءة وكتابة ملفات m3u / m3u8. */
+object M3u {
+    fun parse(text: String): List<Channel> {
+        val out = ArrayList<Channel>()
+        var name = ""
+        var group = ""
+        var logo = ""
+        var num = 0
+        for (raw in text.lineSequence()) {
+            val l = raw.trim().trim('\uFEFF', '\u200B')
+            if (l.isEmpty()) continue
+            if (l.startsWith("#EXTINF", true)) {
+                val head = l.substringBefore(',')
+                group = attr(head, "group-title")
+                logo = attr(head, "tvg-logo")
+                num = attr(head, "tvg-chno").toIntOrNull() ?: 0
+                name = l.substringAfter(',', "").trim()
+            } else if (l.startsWith("#EXTGRP", true)) {
+                group = l.substringAfter(':').trim()
+            } else if (!l.startsWith("#")) {
+                val n = name.ifBlank { l.substringAfterLast('/').substringBefore('?') }
+                out.add(Channel(n, l, group, num, logo))
+                name = ""
+                group = ""
+                logo = ""
+                num = 0
+            }
+        }
+        return out
+    }
+
+    private fun attr(head: String, key: String): String {
+        val m = Regex("(?i)" + key + "=\"([^\"]*)\"").find(head) ?: return ""
+        return m.groupValues[1]
+    }
+
+    fun build(channels: List<Channel>): String {
+        val sb = StringBuilder("#EXTM3U\n")
+        for (c in channels) {
+            sb.append("#EXTINF:-1")
+            if (c.num > 0) sb.append(" tvg-chno=\"").append(c.num).append('"')
+            if (c.group.isNotBlank()) sb.append(" group-title=\"").append(c.group).append('"')
+            if (c.logo.isNotBlank()) sb.append(" tvg-logo=\"").append(c.logo).append('"')
+            sb.append(',').append(c.name).append('\n')
+            sb.append(c.url).append('\n')
+        }
+        return sb.toString()
+    }
+
+    /** يغيّر الآيبي (والبورت) في كل روابط الملف ويعيد كتابته. */
+    fun rewriteHost(text: String, host: String, port: Int): String {
+        val re = Regex("(?i)http://[^/\\s]+")
+        val to = "http://" + host + ":" + port
+        return re.replace(text, to)
+    }
+
+    private val supDigits = arrayOf("⁰", "¹", "²", "³", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹")
+
+    fun sup(n: Int): String {
+        val sb = StringBuilder()
+        for (ch in n.toString()) sb.append(supDigits[ch - '0'])
+        return sb.toString()
+    }
+}

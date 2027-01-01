@@ -1,0 +1,5 @@
+-keep class org.videolan.** { *; }
+-keep class org.bouncycastle.** { *; }
+-dontwarn org.bouncycastle.**
+-dontwarn org.videolan.**
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
